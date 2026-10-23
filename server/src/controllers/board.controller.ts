@@ -66,10 +66,12 @@ export class BoardController {
 
   listActivity = (req: Request, res: Response): void => {
     try {
-      const limit = req.query.limit === undefined ? undefined : Number(req.query.limit);
-      if (limit !== undefined && !Number.isInteger(limit)) {
-        throw new SyncError('limit must be an integer');
+      const rawLimit = req.query.limit;
+      if (rawLimit !== undefined && (typeof rawLimit !== 'string' || !/^[1-9]\d*$/.test(rawLimit))) {
+        throw new SyncError('limit must be an integer from 1 to 100');
       }
+      const limit = rawLimit === undefined ? undefined : Number(rawLimit);
+      if (limit !== undefined && limit > 100) throw new SyncError('limit must be an integer from 1 to 100');
       res.json({ success: true, data: this.service.listActivity(req.params.id, limit) });
     } catch (err) {
       this.fail(res, err);
