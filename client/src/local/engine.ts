@@ -638,6 +638,9 @@ export class LocalWorkspace {
 
   private auditEntry(result: OpResult, board: StoredBoard, actor: string, now: string): ActivityEntry | null {
     if (!result.audit) return null;
+    // The feed prints this text as it is, so a column is named by its title at the time, not by its generated id.
+    const named = result.audit.action === 'card.created' || result.audit.action === 'card.moved';
+    const detail = named ? board.columns.find((c) => c.id === result.audit!.detail)?.title ?? result.audit.detail : result.audit.detail;
     return {
       id: `act-${this.newId()}`,
       board_id: board.id,
@@ -645,7 +648,7 @@ export class LocalWorkspace {
       action: result.audit.action,
       actor_name: actor,
       card_title: result.audit.card_title,
-      detail: result.audit.detail,
+      detail,
       created_at: now,
     };
   }

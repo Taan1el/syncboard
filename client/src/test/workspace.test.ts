@@ -1,5 +1,6 @@
 // @vitest-environment node
 import { afterEach, describe, expect, it } from 'vitest';
+import { describeActivity } from '../../../shared/board';
 import { WorkspaceDb, SavedWorkspaceError, StaleWriteError } from '../local/db';
 import type { LocalWorkspace } from '../local/engine';
 import { newStoredBoard } from '../local/model';
@@ -166,6 +167,19 @@ describe('cards in one tab', () => {
 
     await client.send({ type: 'card_delete', id: two });
     expect((await ws.readBoard(board.id))!.cards.map((c) => c.id)).toEqual([one]);
+  });
+
+  it('names a custom column by its title in the activity feed', async () => {
+    const ws = tab(freshFactory(), null);
+    const board = await ws.api.createBoard('Plan', '');
+    await ws.api.addColumn(board.id, 'Ideas');
+    const ideas = (await ws.readBoard(board.id))!.columns[4].id;
+    const client = connectClient(ws);
+    await client.send(join(board.id, 'Mari'));
+    await client.send({ type: 'card_create', title: 'Spark', content: '', column: ideas });
+    await client.send({ type: 'card_move', id: client.last('card_created')!.card.id, column: 'done', index: 0, version: 1 });
+    const entries = (await ws.readBoard(board.id))!.activity.map((a) => describeActivity(a));
+    expect(entries).toEqual(['Mari moved "Spark" to Done', 'Mari added "Spark" to Ideas']);
   });
 
   it('answers a bad frame with a readable error and saves nothing', async () => {
