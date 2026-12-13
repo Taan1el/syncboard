@@ -10,16 +10,18 @@ interface PresenceStripProps {
   retryInMs?: number;
   name: string;
   onRename: (name: string) => void;
+  /** Each entry is a tab of this browser rather than another person. */
+  tabs?: boolean;
 }
 
-function statusText(status: ConnectionStatus, retryInMs?: number): string {
-  if (status === 'open') return 'Connected';
+function statusText(status: ConnectionStatus, retryInMs?: number, tabs?: boolean): string {
+  if (status === 'open') return tabs ? 'Saved in this browser' : 'Connected';
   if (status === 'connecting') return 'Connecting';
   const secs = Math.max(1, Math.round((retryInMs ?? 0) / 1000));
   return `Reconnecting in ${secs} ${pluralize(secs, 'second')}`;
 }
 
-export function PresenceStrip({ presences, clientId, status, retryInMs, name, onRename }: PresenceStripProps) {
+export function PresenceStrip({ presences, clientId, status, retryInMs, name, onRename, tabs = false }: PresenceStripProps) {
   const [draft, setDraft] = useState(name);
 
   const submit = (e: React.FormEvent) => {
@@ -29,9 +31,11 @@ export function PresenceStrip({ presences, clientId, status, retryInMs, name, on
   };
 
   return (
-    <section className="presence" aria-label="People on this board">
+    <section className="presence" aria-label={tabs ? 'Tabs on this board' : 'People on this board'}>
       <div className="presence-people">
-        <span className="presence-count">{formatCount(presences.length, 'person', 'people')} here</span>
+        <span className="presence-count">
+          {tabs ? formatCount(presences.length, 'tab') : formatCount(presences.length, 'person', 'people')} here
+        </span>
         <ul className="presence-list">
           {presences.map((p) => {
             const me = p.client_id === clientId;
@@ -43,7 +47,7 @@ export function PresenceStrip({ presences, clientId, status, retryInMs, name, on
                 </span>
                 <span className="person-name">
                   {p.user_name}
-                  {me ? ' (you)' : ''}
+                  {me ? (tabs ? ' (this tab)' : ' (you)') : ''}
                 </span>
                 {p.editing && <span className="person-note">editing</span>}
               </li>
@@ -54,7 +58,7 @@ export function PresenceStrip({ presences, clientId, status, retryInMs, name, on
       <div className="presence-side">
         <span className="conn">
           <span className={status === 'open' ? 'dot dot-ok' : 'dot dot-warn'} aria-hidden="true" />
-          {statusText(status, retryInMs)}
+          {statusText(status, retryInMs, tabs)}
         </span>
         <form className="name-form" onSubmit={submit}>
           <div className="field">

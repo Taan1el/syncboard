@@ -366,8 +366,8 @@ p {
   grid-column: 1;
   min-width: 0;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 32px 24px;
 }
 
 .column {
@@ -377,13 +377,46 @@ p {
 
 .column-head {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  padding: 12px 0 8px;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0 0;
+  min-height: 44px;
 }
 
 .column-head h3 {
+  flex: 1;
+  min-width: 0;
   font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.icon-btn {
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+  transition: background-color 120ms;
+}
+
+.icon-btn:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.column-add {
+  border-top-style: dashed;
+  border-top-color: var(--rule-strong);
+}
+
+.column-add .btn-text {
+  margin-top: 12px;
 }
 
 .rows {
@@ -504,6 +537,36 @@ p {
   margin-top: 6px;
   font-size: 14px;
   color: var(--ink-3);
+}
+
+.labels {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.label {
+  padding: 0 6px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+  color: var(--ink-2);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.row-due {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+
+.row-due.overdue {
+  color: var(--bad);
+  font-weight: 600;
 }
 
 .lock {
@@ -628,14 +691,136 @@ p {
   display: block;
 }
 
-/* Narrow screens */
-@media (max-width: 1040px) {
-  .columns {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    row-gap: 32px;
-  }
+/* Workspace bar: data source, files and the plain statement of what this is */
+.workspace-bar {
+  padding: 16px 0;
+  border-bottom: 1px solid var(--rule-strong);
 }
 
+.workspace-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.mode-field select {
+  min-width: 180px;
+}
+
+.workspace-note {
+  max-width: 78ch;
+  margin-top: 12px;
+  color: var(--ink-2);
+  font-size: 14px;
+}
+
+.workspace-note .link-btn {
+  display: inline-flex;
+  align-items: center;
+}
+
+.workspace-status:empty {
+  display: none;
+}
+
+.form-error {
+  margin-top: 8px;
+  color: var(--bad);
+  font-size: 14px;
+}
+
+.hint {
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+.dialog-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dialog > .dialog-actions {
+  margin-top: 16px;
+}
+
+.problem-box {
+  padding: 12px 16px;
+  border: 1px solid var(--rule-strong);
+  border-left: 3px solid var(--bad);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 14px;
+}
+
+.plain-list {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.import-summary:empty {
+  display: none;
+}
+
+.choice {
+  margin: 0;
+  padding: 12px 16px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--radius);
+}
+
+.choice legend {
+  padding: 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink-2);
+}
+
+.choice-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.choice-row input {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+
+.confirm-box {
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rule-strong);
+}
+
+.empty-state {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 24px 0;
+  border-top: 3px solid var(--ink);
+}
+
+.empty-state h1,
+.empty-state h2 {
+  font-size: 24px;
+}
+
+.empty-state p {
+  max-width: 62ch;
+  color: var(--ink-2);
+}
+
+/* Narrow screens */
 @media (max-width: 860px) {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
@@ -664,10 +849,6 @@ p {
 @media (max-width: 600px) {
   .site-title h1 {
     font-size: 28px;
-  }
-
-  .columns {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .site-actions {

@@ -222,3 +222,15 @@ describe('server mode', () => {
     expect(screen.getByText('Connected')).toBeInTheDocument();
   });
 });
+
+describe('keyboard moves', () => {
+  it('keeps focus on the card handle so the next arrow key keeps moving the same card', async () => {
+    const { user } = await setup();
+    screen.getByRole('button', { name: /Move "Write the changelog"/ }).focus();
+    await user.keyboard('{ArrowRight}{ArrowRight}{ArrowRight}');
+    await flush();
+
+    expect(column('Done').getByText('Write the changelog')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Move "Write the changelog"/ })).toHaveFocus();
+  });
+});

@@ -770,7 +770,7 @@ export class LocalWorkspace {
    * imported board a new id when its id is taken. "replace" removes every
    * saved board first, in the same transaction.
    */
-  importBoards(boards: readonly StoredBoard[], mode: 'add' | 'replace'): Promise<WorkspaceCounts> {
+  importBoards(boards: readonly StoredBoard[], mode: 'add' | 'replace'): Promise<{ counts: WorkspaceCounts; boardIds: string[] }> {
     return this.enqueue(async () => {
       let incoming = boards.map((b) => structuredClone(b));
       if (mode === 'add') {
@@ -792,10 +792,11 @@ export class LocalWorkspace {
       } else {
         await this.db.replaceAll(incoming);
       }
+      const boardIds = incoming.map((b) => b.id);
       this.send({ k: 'boards' });
       await this.refreshAll();
       await this.refreshBackupFlag();
-      return countWorkspace(incoming);
+      return { counts: countWorkspace(incoming), boardIds };
     });
   }
 

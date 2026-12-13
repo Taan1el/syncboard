@@ -1,26 +1,44 @@
 import { useEffect, useRef, useState } from 'react';
-import { COLUMNS, LIMITS } from '../../../shared/types';
-import type { CanvasCard, ColumnId } from '../../../shared/types';
+import { LIMITS } from '../../../shared/types';
+import type { BoardColumn, CanvasCard, ColumnId } from '../../../shared/types';
 
 export interface CardDraft {
   title: string;
   content: string;
   column: ColumnId;
+  /** Only set when the board keeps labels and due dates. */
+  labels?: string[];
+  due?: string | null;
 }
 
 interface CardDialogProps {
   /** The card being edited, or null when creating one. */
   card: CanvasCard | null;
   column: ColumnId;
+  columns: readonly BoardColumn[];
+  /** Show the label and due date fields. */
+  rich?: boolean;
   onSave: (draft: CardDraft) => void;
   onDelete: () => void;
   onClose: () => void;
 }
 
-export function CardDialog({ card, column, onSave, onDelete, onClose }: CardDialogProps) {
+/** "bug, urgent" to ["bug", "urgent"]: trimmed, without empty entries or repeats. */
+export function parseLabels(text: string): string[] {
+  const out: string[] = [];
+  for (const part of text.split(',')) {
+    const label = part.trim();
+    if (label && !out.includes(label)) out.push(label);
+  }
+  return out;
+}
+
+export function CardDialog({ card, column, columns, rich = false, onSave, onDelete, onClose }: CardDialogProps) {
   const [title, setTitle] = useState(card?.title ?? '');
   const [content, setContent] = useState(card?.content ?? '');
   const [col, setCol] = useState<ColumnId>(card?.column ?? column);
+  const [labels, setLabels] = useState((card?.labels ?? []).join(', '));
+  const [due, setDue] = useState(card?.due ?? '');
   const [confirming, setConfirming] = useState(false);
   const panel = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
@@ -52,7 +70,12 @@ export function CardDialog({ card, column, onSave, onDelete, onClose }: CardDial
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
-    onSave({ title: title.trim(), content: content.trim(), column: col });
+    const draft: CardDraft = { title: title.trim(), content: content.trim(), column: col };
+    if (rich) {
+      draft.labels = parseLabels(labels);
+      draft.due = due || null;
+    }
+    onSave(draft);
   };
 
   return (
@@ -79,7 +102,7 @@ export function CardDialog({ card, column, onSave, onDelete, onClose }: CardDial
             />
           </div>
           <div className="field">
-            <label htmlFor="card-content">Details</label>
+            <label htmlFor="card-content">{rich ? 'Description' : 'Details'}</label>
             <textarea
               id="card-content"
               rows={4}
@@ -91,13 +114,33 @@ export function CardDialog({ card, column, onSave, onDelete, onClose }: CardDial
           <div className="field">
             <label htmlFor="card-column">Column</label>
             <select id="card-column" value={col} onChange={(e) => setCol(e.target.value as ColumnId)}>
-              {COLUMNS.map((c) => (
+              {columns.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.title}
                 </option>
               ))}
             </select>
           </div>
+          {rich && (
+            <>
+              <div className="field">
+                <label htmlFor="card-labels">Labels</label>
+                <input
+                  id="card-labels"
+                  value={labels}
+                  aria-describedby="card-labels-hint"
+                  onChange={(e) => setLabels(e.target.value)}
+                />
+                <p id="card-labels-hint" className="hint">
+                  Separate labels with commas. Up to {LIMITS.labelsMax} labels of {LIMITS.labelMax} characters.
+                </p>
+              </div>
+              <div className="field">
+                <label htmlFor="card-due">Due date</label>
+                <input id="card-due" type="date" value={due} onChange={(e) => setDue(e.target.value)} />
+              </div>
+            </>
+          )}
           <div className="dialog-actions">
             <button type="submit" className="btn btn-primary">
               {card ? 'Save card' : 'Add card'}
@@ -113,7 +156,7 @@ export function CardDialog({ card, column, onSave, onDelete, onClose }: CardDial
             {card && confirming && (
               <>
                 <button type="button" className="btn btn-danger" onClick={onDelete}>
-                  Delete for everyone
+                  {rich ? 'Delete card for good' : 'Delete for everyone'}
                 </button>
                 <button type="button" className="btn btn-text" onClick={() => setConfirming(false)}>
                   Keep card

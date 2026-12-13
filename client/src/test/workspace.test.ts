@@ -327,7 +327,8 @@ describe('importing boards', () => {
     const board = await ws.api.createBoard('Existing', '');
     const incoming = { ...newStoredBoard(board.id, 'Imported', '', stamp) };
     const counts = await ws.importBoards([incoming], 'add');
-    expect(counts).toEqual({ boards: 1, columns: 4, cards: 0 });
+    expect(counts.counts).toEqual({ boards: 1, columns: 4, cards: 0 });
+    expect(counts.boardIds).toHaveLength(1);
     const all = await ws.readAll();
     expect(all.map((b) => b.title).sort()).toEqual(['Existing', 'Imported']);
     expect(new Set(all.map((b) => b.id)).size).toBe(2);

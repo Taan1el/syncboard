@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { GripVertical, Plus } from 'lucide-react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { GripVertical, Plus, Settings } from 'lucide-react';
 import { COLUMNS } from '../../../shared/types';
-import type { CanvasCard, ColumnId } from '../../../shared/types';
+import type { BoardColumn, CanvasCard, ColumnId } from '../../../shared/types';
+import { isOverdue } from '../local/model';
 import { cardsInColumn } from '../../../shared/board';
 import { dropTarget } from '../lib/move';
 import type { MoveKey } from '../lib/move';
@@ -9,6 +10,11 @@ import { formatCount } from '../lib/format';
 
 interface BoardProps {
   cards: CanvasCard[];
+  /** The board's columns. Defaults to the four server columns. */
+  columns?: readonly BoardColumn[];
+  /** Column management, shown for a browser workspace. */
+  onEditColumn?: (column: BoardColumn) => void;
+  onAddColumn?: () => void;
   userName: string;
   onEdit: (card: CanvasCard) => void;
   onAdd: (column: ColumnId) => void;
@@ -20,9 +26,21 @@ type Over = { kind: 'row'; id: string; after: boolean } | { kind: 'end'; column:
 
 const MOVE_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 
-export function Board({ cards, userName, onEdit, onAdd, onMove, onKeyMove }: BoardProps) {
+export function Board({ cards, columns = COLUMNS, onEditColumn, onAddColumn, userName, onEdit, onAdd, onMove, onKeyMove }: BoardProps) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [over, setOver] = useState<Over>(null);
+  // A card that moves to another column is a new element, so focus is put back on its handle for the next key press.
+  const refocus = useRef<string | null>(null);
+
+  useLayoutEffect(() => {
+    const id = refocus.current;
+    if (!id) return;
+    const handle = document.querySelector<HTMLElement>(`[data-handle="${CSS.escape(id)}"]`);
+    if (handle) {
+      if (document.activeElement !== handle) handle.focus();
+      refocus.current = null;
+    }
+  });
 
   const finish = () => {
     setDragId(null);
@@ -41,7 +59,7 @@ export function Board({ cards, userName, onEdit, onAdd, onMove, onKeyMove }: Boa
 
   return (
     <div className="columns">
-      {COLUMNS.map((col) => {
+      {columns.map((col) => {
         const list = cardsInColumn(cards, col.id);
         return (
           <section key={col.id} className="column" aria-labelledby={`col-${col.id}`}>
@@ -50,6 +68,16 @@ export function Board({ cards, userName, onEdit, onAdd, onMove, onKeyMove }: Boa
               <span className="mono muted" aria-label={formatCount(list.length, 'card')}>
                 {list.length}
               </span>
+              {onEditColumn && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Edit column ${col.title}`}
+                  onClick={() => onEditColumn(col)}
+                >
+                  <Settings size={16} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              )}
             </header>
             <ul
               className={over?.kind === 'end' && over.column === col.id ? 'rows drop-end' : 'rows'}
@@ -102,10 +130,12 @@ export function Board({ cards, userName, onEdit, onAdd, onMove, onKeyMove }: Boa
                       type="button"
                       className="handle"
                       aria-label={`Move "${card.title}". Arrow keys change column or order.`}
+                      data-handle={card.id}
                       disabled={blocked}
                       onKeyDown={(e) => {
                         if (MOVE_KEYS.includes(e.key)) {
                           e.preventDefault();
+                          refocus.current = card.id;
                           onKeyMove(card.id, e.key as MoveKey);
                         }
                       }}
@@ -117,6 +147,21 @@ export function Board({ cards, userName, onEdit, onAdd, onMove, onKeyMove }: Boa
                         {card.title}
                       </button>
                       {card.content && <p className="row-text">{card.content}</p>}
+                      {card.labels && card.labels.length > 0 && (
+                        <ul className="labels" aria-label="Labels">
+                          {card.labels.map((label) => (
+                            <li key={label} className="label mono">
+                              {label}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {card.due && (
+                        <p className={isOverdue(card.due) ? 'row-due mono overdue' : 'row-due mono'}>
+                          Due <time dateTime={card.due}>{card.due}</time>
+                          {isOverdue(card.due) ? ', overdue' : ''}
+                        </p>
+                      )}
                       <p className="row-meta mono">
                         {card.locked_by ? (
                           <span className="lock">
@@ -143,6 +188,14 @@ export function Board({ cards, userName, onEdit, onAdd, onMove, onKeyMove }: Boa
           </section>
         );
       })}
+      {onAddColumn && (
+        <section className="column column-add" aria-label="New column">
+          <button type="button" className="btn btn-text" onClick={onAddColumn}>
+            <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
+            Add column
+          </button>
+        </section>
+      )}
     </div>
   );
 }

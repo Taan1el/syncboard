@@ -5,14 +5,14 @@ import '@fontsource-variable/karla';
 import '@fontsource-variable/inconsolata';
 import './styles/tokens.css';
 import './App.css';
-import { App } from './App';
+import { Root } from './Root';
 import { registerOffline } from './local/offline';
 import { UpdateNotice } from './local/UpdateNotice';
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <UpdateNotice />
-    <App />
+    <Root />
   </React.StrictMode>
 );
 
