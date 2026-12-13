@@ -6,9 +6,9 @@ SyncBoard is a real-time kanban board. People open the same board, drag cards be
 [![Pages](https://github.com/Taan1el/syncboard/actions/workflows/pages.yml/badge.svg)](https://github.com/Taan1el/syncboard/actions/workflows/pages.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**Live demo:** https://taan1el.github.io/syncboard/
+**Live page:** https://taan1el.github.io/syncboard/
 
-The demo runs entirely in your browser. The same room logic the server uses (`shared/hub.ts`) runs in the page, with three scripted collaborators (Mari, Karl and Liis) who lock, move and release cards every few seconds. Nothing is sent anywhere, and "Reset sample data" restores the starting board.
+The page runs entirely in your browser and has two data sources. **Sample data** runs the same room logic the server uses (`shared/hub.ts`) in the page, with three scripted collaborators (Mari, Karl and Liis) who lock, move and release cards every few seconds; "Reset sample data" restores the starting board. **Your workspace** is a private kanban board you can use for real: boards, columns and cards are saved in your browser, your own tabs stay in sync, and nothing is sent anywhere. See [Use it with your own data](#use-it-with-your-own-data). Sync is between tabs of this browser only; working with other people needs the server version below.
 
 ## Screenshots
 
@@ -28,7 +28,31 @@ The board comes first. Each column is a flat list under a heavy ink rule, cards 
 - **Reconnect with backoff**: after a dropped connection the client retries after 1 s, 2 s, 4 s, 8 s and then every 10 s, and rejoins the board each time.
 - **Persistence**: SQLite in WAL mode; cards, positions and activity survive restarts.
 - **REST API** for listing boards, cards and activity and for creating boards and cards.
-- **GitHub Pages demo mode** with deterministic starting data.
+- **GitHub Pages page** with deterministic sample data and a private workspace in the browser (see below).
+- **Your workspace** (Pages build): create, rename and delete boards; add, rename, reorder and delete columns; cards with a title, description, labels and a due date, stored in IndexedDB.
+- **Sync between your tabs**: two tabs of the same browser show each other's changes, presence and card locks live. A tab that missed a change cannot overwrite newer data.
+- **Import and export**: a versioned board file (JSON), a CSV of the cards, and import of a Trello board export.
+- **Offline**: after the first visit the page loads without a network, and an update shows a notice instead of reloading by itself.
+
+## Use it with your own data
+
+Open the [live page](https://taan1el.github.io/syncboard/) and choose **Your workspace** under Data source. There is nothing to install, no account and no key.
+
+**What to import.** Import file takes either of these:
+- A SyncBoard file: JSON with `"format": "syncboard.workspace"`, `"version": 1` and a `boards` list. Each board lists its columns (with ids) and its cards (each pointing to a column id). Export all boards writes one, so it is the easiest way to see the shape.
+- A Trello board export (Trello menu, Print and export, Export as JSON). Lists become columns in Trello's order. Cards keep their name, description, labels and due date (as the UTC calendar date). Archived lists, archived cards and cards in archived lists are skipped, and the dialog says how many of each. Checklists, attachments, comments and members are not imported.
+
+The whole file is checked before anything is saved. A problem is reported with the file name, the path inside the file and what was expected, for example `boards[0].cards[1].due: expected a date written as YYYY-MM-DD or null, got "tomorrow"`, and nothing changes. When your workspace already has boards, you choose between adding the file's boards and replacing everything, and the dialog states the counts of both before you confirm.
+
+**What you get.**
+- Boards, columns and cards you can edit, reorder and delete, with labels and due dates. A due date in the past is marked "overdue".
+- Moves by drag, or by keyboard: focus a card's handle and press the arrow keys. Up and down reorder, left and right change column, and focus stays on the handle.
+- Export board and Export all boards (JSON, the same format Import reads), and Export cards as CSV (one row per card in column order; a cell that starts with `=`, `+`, `-` or `@` gets a leading quote so a spreadsheet does not run it).
+- Live sync between tabs: add a card in one tab and it appears in the other; open a card in one tab and it shows as being edited in the other; close a tab and its locks are released.
+
+**What stays on your machine.** Everything. Boards are saved in this browser's IndexedDB for this site; nothing is uploaded, there is no account, and the page's content security policy allows no other host. Clearing site data or switching browser removes them, so a quiet reminder with an Export link shows while there are changes since your last full export. Clear workspace deletes everything after asking, and also works when saved data cannot be read.
+
+**What this is not.** Sync is between tabs of this browser only. It does not share a board with another person or another device; that needs the server version of SyncBoard in this repository.
 
 ## Getting started
 
@@ -83,6 +107,7 @@ Nothing is required for the defaults above. See `server/.env.example` and `clien
 browser --ws /ws--> WebSocketService --> Hub --> SqliteStore --> data/syncboard.db
 browser --REST-----> Express routes   --> Hub.run
 demo page ---------------------------> Hub --> MemoryStore   (same Hub, no network)
+workspace tabs --BroadcastChannel--> LocalWorkspace --> IndexedDB   (no server, same frames)
 ```
 
 - **Hub** (`shared/hub.ts`) holds the room logic and does no I/O: who is on which board, who holds which lock, and what each operation turns into. Feed it a frame and it returns the frames to send and to whom.
@@ -99,6 +124,18 @@ demo page ---------------------------> Hub --> MemoryStore   (same Hub, no netwo
 - **Restarts**: cards, positions and activity are in SQLite. Presence and locks are in memory and every lock is cleared when the server starts.
 - **Text edits** are whole-field replacements. Two people cannot merge edits to the same card; the lock exists so that does not happen by accident.
 
+### Browser workspace
+
+The workspace reuses the hub's frames (`join_board`, `card_move`, `board_sync`, `card_locked`, `presence_update`), its validation and its board rules, and plugs into the same `Services` contract the page already uses for the server and the sample room. What differs is who decides. The server has one hub that sees every write. Tabs have no such owner, so IndexedDB decides.
+
+- **Storage**: each board is one record holding its columns, cards and recent activity. Every write is one transaction that names the revision it was based on. The revision comes from one counter for the whole workspace and is never reused, not even after a delete, an import or a clear.
+- **Stale tabs**: if the saved revision is not the one the tab last saw, nothing is written. The tab shows the latest board and says the change was not saved, so a tab that missed an update cannot overwrite newer data. Edits are whole-field replacements, as on the server.
+- **Other tabs**: after a write the tab sends a notice over a BroadcastChannel and the others reload that board. Presence and card locks travel over the same channel and are not saved. If two tabs take the same lock at the same moment, the earlier one keeps it and the other is told.
+- **Names**: tabs share your display name, so a second tab becomes "You 2" and so on, which is what lets a lock tell its owner.
+- **Closed or frozen tabs**: a closing tab says goodbye and its locks go with it. A tab that goes silent is dropped after 20 seconds.
+- **Without BroadcastChannel**: the workspace still works and the page says that tabs will not update each other.
+- **Unreadable data**: every record is checked when it is read. A damaged record is reported by board and field, and Clear workspace still works.
+
 ### Project layout
 
 ```
@@ -106,7 +143,8 @@ shared/            Types, validation, board rules, Hub, MemoryStore, sample data
 server/src/        Express app, WebSocket service, SQLite schema and store, REST controller
 server/test/       API, rules, hub, persistence and live WebSocket tests
 client/src/        App, components, services (WebSocket and demo), lib (state, moves, formatting)
-client/src/test/   Component, reducer, helper and reconnect tests
+client/src/local/  Browser workspace: IndexedDB store, tab sync, board files, Trello import, CSV, offline worker
+client/src/test/   Component, reducer, helper, reconnect, workspace and file tests
 docs/adr/          Decision records
 ```
 
@@ -146,9 +184,9 @@ Server to client: `board_sync` (board, cards, presences, activity, your client i
 npm test
 ```
 
-The server suite (89 tests) covers the board rules and their edge cases, frame validation, the hub, the REST routes, SQLite persistence across a restart and live WebSocket sessions. The client suite (36 tests) uses React Testing Library with fake timers for the key flows (adding, editing, moving, locking, deleting, switching boards, resetting the demo, error and reconnect handling), plus the reducer, the move planning and the reconnect backoff. No test sleeps for real time.
+The server suite (89 tests) covers the board rules and their edge cases, frame validation, the hub, the REST routes, SQLite persistence across a restart and live WebSocket sessions. The client suite (114 tests) uses React Testing Library with fake timers for the sample-room flows (adding, editing, moving, locking, deleting, switching boards, resetting the demo, error and reconnect handling), plus the reducer, the move planning and the reconnect backoff. The workspace tests run against an in-memory IndexedDB and a pair of linked fake channels standing in for two tabs: store operations, revision checks that refuse a stale write, live sync and card locks between tabs, the lock race, the board file round trip with strict validation, the Trello import against a synthetic fixture, CSV, keyboard moves across a board's own columns, and the screens for boards, columns, import, export and clearing. Other tests build the Pages site and check its Content-Security-Policy, its manifest and the behavior of its service worker.
 
-The client suite also includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the board, the card dialogs and the activity rail. jsdom cannot compute colors, so color contrast is checked outside the test suite.
+The client suite also includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the board, the card dialogs, the activity rail, the update notice and every workspace screen. jsdom cannot compute colors, so color contrast is checked outside the test suite, in a real browser at 1440, 768 and 390 pixels wide.
 
 ## Deployment
 
@@ -161,6 +199,8 @@ Open http://localhost:4000. The image builds the client and the server, serves t
 ### GitHub Pages
 `.github/workflows/pages.yml` builds `npm run build:pages` and deploys `client/dist`. The deploy job only runs when the repository is public.
 
+The Pages build is a local-first app. It carries a Content-Security-Policy meta tag that allows only its own origin (a test asserts the built `index.html` has it and names no external URL), a web app manifest and a service worker. The worker fetches the start page from the network first and falls back to its cached copy offline, precaches with fresh requests, and deletes older caches when it activates. When a new version is installed and waiting, the page shows "A new version is ready." with a Reload button; it never reloads by itself, so typing in a dialog is not lost.
+
 ## Design notes and limitations
 
 - Type is Epilogue for headings, Karla for text and Inconsolata for numbers, all self-hosted. One blue accent; green and amber appear only as status dots and labels. No gradients and no shadows except on the dialog and the message toast.
@@ -168,13 +208,13 @@ Open http://localhost:4000. The image builds the client and the server, serves t
 - There is no authentication. Anyone who can reach the server can join any board under any name.
 - Last write wins. There is no undo, and no merging of text edits.
 - The `node:sqlite` module is experimental in Node 22 and 24.
-- Boards cannot be created from the interface, only through the API.
+- On the server, boards are created through the API. In the browser workspace they are created from the page.
 - Touch screens cannot drag rows (HTML drag and drop does not fire for touch); they use the column select in the edit dialog.
 - The activity feed keeps the last 30 entries in view and shows times in UTC.
 
 ## Roadmap
 
-- Create and rename boards from the interface.
+- Create and rename boards from the interface of the server version, as the browser workspace already does.
 - Touch-friendly dragging.
 - Optional access token for the server.
 - Queue edits made while offline and replay them on reconnect.

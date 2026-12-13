@@ -4,6 +4,22 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.1.0] - 2026-12-13
+
+### Added
+- A private workspace on the GitHub Pages page, next to the sample data. Boards, columns and cards are saved in the browser (IndexedDB) and nothing is uploaded. Boards can be created, renamed and deleted; columns can be added, renamed, reordered and deleted; cards have a title, a description, labels and a due date, and a date in the past is marked overdue.
+- Live sync between tabs of the same browser: changes, presence and card locks show up in the other tab, a closed tab releases its locks, and a tab that missed an update cannot overwrite newer data. Its change is refused with a message and the newer board is shown.
+- Import of a SyncBoard board file (versioned JSON, checked completely, with the file name, path and expected value for each problem) and of a Trello board export (lists become columns; archived lists, archived cards and cards in archived lists are skipped and counted). The dialog states counts before an import adds to or replaces the workspace.
+- Export of the current board or all boards as JSON, and of the cards as CSV. A backup reminder shows while there are changes since the last full export.
+- Offline use after the first visit, a manifest, and a notice ("A new version is ready.") with a Reload button when an update is waiting. The page never reloads by itself.
+- A Content-Security-Policy for the Pages build that allows only its own origin, with a test on the built page.
+- A readable message and a working Clear workspace when saved data cannot be read.
+- One line in the page and the README that sync is between tabs of this browser only, and that working with other people needs the server version.
+- Tests for the store, revision checks, tab sync and locks, file import and export, the Trello import, CSV, keyboard moves and the new screens, including accessibility checks.
+
+### Fixed
+- Moving a card to another column with the arrow keys dropped focus from its handle, so a second key press did nothing. Focus now stays on the handle.
+
 ## [Unreleased]
 
 ### Added
