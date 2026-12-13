@@ -148,7 +148,7 @@ export function Board({ cards, columns = COLUMNS, onEditColumn, onAddColumn, use
                       </button>
                       {card.content && <p className="row-text">{card.content}</p>}
                       {card.labels && card.labels.length > 0 && (
-                        <ul className="labels" aria-label="Labels">
+                        <ul className="labels" aria-label="Card labels">
                           {card.labels.map((label) => (
                             <li key={label} className="label mono">
                               {label}
