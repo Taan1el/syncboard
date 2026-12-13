@@ -1,18 +1,9 @@
 import { act, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import * as matchers from 'vitest-axe/matchers';
 import { App } from '../App';
 import { createDemoServices } from '../services/demo';
 import { check } from './axe';
-
-expect.extend(matchers);
-
-declare module 'vitest' {
-  interface Assertion {
-    toHaveNoViolations(): void;
-  }
-}
 
 async function flush(ms = 0) {
   await act(async () => {
