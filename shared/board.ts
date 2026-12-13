@@ -1,17 +1,23 @@
 import { COLUMNS } from './types.js';
 import type { ActivityAction, CanvasCard, ColumnId, ServerWsMessage } from './types.js';
-import { SyncError, columnTitle, validateContent, validateTitle } from './validate.js';
+import { SyncError, columnTitle, validateContent, validateDue, validateLabels, validateTitle } from './validate.js';
 
 /** Cards of one column in display order. */
 export function cardsInColumn(cards: CanvasCard[], column: ColumnId): CanvasCard[] {
   return cards.filter((c) => c.column === column).sort((a, b) => a.position - b.position);
 }
 
-/** Rewrites positions so every column is numbered 0..n-1 in its current order. */
+/**
+ * Rewrites positions so every column is numbered 0..n-1 in its current order.
+ * The four server columns come first, then any other column in the order its
+ * first card appears.
+ */
 export function normalize(cards: CanvasCard[]): CanvasCard[] {
+  const order: string[] = COLUMNS.map((c) => c.id);
+  for (const card of cards) if (!order.includes(card.column)) order.push(card.column);
   const out: CanvasCard[] = [];
-  for (const col of COLUMNS) {
-    cardsInColumn(cards, col.id).forEach((c, i) => {
+  for (const id of order) {
+    cardsInColumn(cards, id).forEach((c, i) => {
       out.push(c.position === i ? c : { ...c, position: i });
     });
   }
@@ -71,9 +77,9 @@ export function applyServerMessage(cards: CanvasCard[], msg: ServerWsMessage): C
 }
 
 export type CardOp =
-  | { type: 'create'; title: string; content: string; column: ColumnId }
+  | { type: 'create'; title: string; content: string; column: ColumnId; labels?: string[]; due?: string | null }
   | { type: 'move'; id: string; column: ColumnId; index: number; version: number }
-  | { type: 'update'; id: string; title: string; content: string; version: number }
+  | { type: 'update'; id: string; title: string; content: string; version: number; labels?: string[]; due?: string | null }
   | { type: 'lock'; id: string }
   | { type: 'unlock'; id: string }
   | { type: 'delete'; id: string };
@@ -142,6 +148,8 @@ export function applyOp(
         locked_by: null,
         updated_by: actor,
         updated_at: now,
+        ...(op.labels === undefined ? {} : { labels: validateLabels(op.labels) }),
+        ...(op.due === undefined ? {} : { due: validateDue(op.due) }),
       };
       return {
         cards: [...cards, card],
@@ -187,6 +195,8 @@ export function applyOp(
         version: Math.max(current.version, op.version) + 1,
         updated_by: actor,
         updated_at: now,
+        ...(op.labels === undefined ? {} : { labels: validateLabels(op.labels) }),
+        ...(op.due === undefined ? {} : { due: validateDue(op.due) }),
       };
       return {
         cards: cards.map((c) => (c.id === card.id ? card : c)),

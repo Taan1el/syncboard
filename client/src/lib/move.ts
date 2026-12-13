@@ -1,5 +1,5 @@
 import { COLUMNS } from '../../../shared/types';
-import type { CanvasCard, ColumnId } from '../../../shared/types';
+import type { BoardColumn, CanvasCard, ColumnId } from '../../../shared/types';
 import { cardsInColumn } from '../../../shared/board';
 
 export type MoveKey = 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight';
@@ -12,9 +12,14 @@ export interface MoveTarget {
 /**
  * Where an arrow key sends a card, or null when it is already at the edge.
  * Up and down reorder inside the column, left and right jump to the next
- * column and keep the row position where possible.
+ * column of the board and keep the row position where possible.
  */
-export function planKeyMove(cards: CanvasCard[], id: string, key: MoveKey): MoveTarget | null {
+export function planKeyMove(
+  cards: CanvasCard[],
+  id: string,
+  key: MoveKey,
+  columns: readonly BoardColumn[] = COLUMNS
+): MoveTarget | null {
   const card = cards.find((c) => c.id === id);
   if (!card) return null;
   const list = cardsInColumn(cards, card.column);
@@ -23,8 +28,9 @@ export function planKeyMove(cards: CanvasCard[], id: string, key: MoveKey): Move
   if (key === 'ArrowUp') return index > 0 ? { column: card.column, index: index - 1 } : null;
   if (key === 'ArrowDown') return index < list.length - 1 ? { column: card.column, index: index + 1 } : null;
 
-  const at = COLUMNS.findIndex((c) => c.id === card.column);
-  const next = COLUMNS[at + (key === 'ArrowRight' ? 1 : -1)];
+  const at = columns.findIndex((c) => c.id === card.column);
+  if (at < 0) return null;
+  const next = columns[at + (key === 'ArrowRight' ? 1 : -1)];
   if (!next) return null;
   const size = cardsInColumn(cards, next.id).length;
   return { column: next.id, index: Math.min(index, size) };

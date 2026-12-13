@@ -46,8 +46,38 @@ function id(value: unknown): string {
   return value;
 }
 
-function column(value: unknown): ColumnId {
-  if (!isColumnId(value)) throw new SyncError(`column must be one of ${COLUMN_IDS.join(', ')}`);
+function column(value: unknown, ids: readonly string[]): ColumnId {
+  if (typeof value !== 'string' || !ids.includes(value)) throw new SyncError(`column must be one of ${ids.join(', ')}`);
+  return value;
+}
+
+/** Trimmed, de-duplicated tags. Empty entries are dropped. */
+export function validateLabels(value: unknown): string[] {
+  if (!Array.isArray(value)) throw new SyncError('labels must be a list of strings');
+  const out: string[] = [];
+  for (const entry of value) {
+    const label = text(entry, 'label', LIMITS.labelMax, false);
+    if (label && !out.includes(label)) out.push(label);
+  }
+  if (out.length > LIMITS.labelsMax) throw new SyncError(`a card can have at most ${LIMITS.labelsMax} labels`);
+  return out;
+}
+
+const DUE_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/** True for a real calendar date written as YYYY-MM-DD. */
+export function isDueDate(value: string): boolean {
+  const m = DUE_DATE.exec(value);
+  if (!m) return false;
+  const [year, month, day] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+}
+
+/** A due date as YYYY-MM-DD, or null when it is empty. */
+export function validateDue(value: unknown): string | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (typeof value !== 'string' || !isDueDate(value)) throw new SyncError('due must be a date written as YYYY-MM-DD');
   return value;
 }
 
@@ -62,7 +92,7 @@ function version(value: unknown): number {
  * Turns an untrusted decoded frame into a typed client message or throws a
  * SyncError that is safe to show to the sender.
  */
-export function parseClientMessage(input: unknown): ClientWsMessage {
+export function parseClientMessage(input: unknown, columnIds: readonly string[] = COLUMN_IDS): ClientWsMessage {
   if (typeof input !== 'object' || input === null || Array.isArray(input)) {
     throw new SyncError('Message must be a JSON object');
   }
@@ -82,7 +112,9 @@ export function parseClientMessage(input: unknown): ClientWsMessage {
         type: 'card_create',
         title: validateTitle(m.title),
         content: validateContent(m.content ?? ''),
-        column: column(m.column ?? 'backlog'),
+        column: column(m.column ?? columnIds[0], columnIds),
+        ...(m.labels === undefined ? {} : { labels: validateLabels(m.labels) }),
+        ...(m.due === undefined ? {} : { due: validateDue(m.due) }),
       };
     case 'card_move': {
       const index = m.index;
@@ -92,7 +124,7 @@ export function parseClientMessage(input: unknown): ClientWsMessage {
       return {
         type: 'card_move',
         id: id(m.id),
-        column: column(m.column),
+        column: column(m.column, columnIds),
         index,
         version: version(m.version),
       };
@@ -104,6 +136,8 @@ export function parseClientMessage(input: unknown): ClientWsMessage {
         title: validateTitle(m.title),
         content: validateContent(m.content ?? ''),
         version: version(m.version),
+        ...(m.labels === undefined ? {} : { labels: validateLabels(m.labels) }),
+        ...(m.due === undefined ? {} : { due: validateDue(m.due) }),
       };
     case 'card_lock':
     case 'card_unlock':

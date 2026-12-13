@@ -2,9 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { formatCount, formatTime, initials, pluralize } from '../lib/format';
 import { dropTarget, planKeyMove } from '../lib/move';
 import { boardReducer, emptyState } from '../lib/state';
-import { cardsInColumn } from '../../../shared/board';
+import { cardsInColumn, moveWithin, normalize } from '../../../shared/board';
+import { parseClientMessage, validateDue, validateLabels } from '../../../shared/validate';
 import { sampleActivity, sampleBoards, sampleCards, DEFAULT_BOARD_ID } from '../../../shared/sample';
-import type { ServerWsMessage } from '../../../shared/types';
+import type { CanvasCard, ServerWsMessage } from '../../../shared/types';
 
 const release = () => sampleCards().filter((c) => c.board_id === DEFAULT_BOARD_ID);
 
@@ -120,5 +121,71 @@ describe('boardReducer', () => {
     s = boardReducer(s, { kind: 'server', msg: { type: 'card_deleted', id: 'rel-2' } });
     expect(s.cards.some((c) => c.id === 'rel-2')).toBe(false);
     expect(cardsInColumn(s.cards, 'backlog').map((c) => c.position)).toEqual([0, 1]);
+  });
+});
+
+describe('boards with their own columns', () => {
+  const columns = [
+    { id: 'ideas', title: 'Ideas' },
+    { id: 'build', title: 'Build' },
+    { id: 'ship', title: 'Ship' },
+  ];
+  const make = (id: string, column: string, position: number): CanvasCard => ({
+    id, board_id: 'b', title: id, content: '', column, position, version: 1, locked_by: null, updated_by: 'You', updated_at: '2026-12-01T09:00:00.000Z',
+  });
+  const cards = [make('a', 'ideas', 0), make('b', 'ideas', 1), make('c', 'build', 0)];
+
+  it('moves a card to the next and previous column of the board with the arrow keys', () => {
+    expect(planKeyMove(cards, 'b', 'ArrowRight', columns)).toEqual({ column: 'build', index: 1 });
+    expect(planKeyMove(cards, 'c', 'ArrowRight', columns)).toEqual({ column: 'ship', index: 0 });
+    expect(planKeyMove(cards, 'c', 'ArrowLeft', columns)).toEqual({ column: 'ideas', index: 0 });
+    expect(planKeyMove(cards, 'a', 'ArrowLeft', columns)).toBeNull();
+    expect(planKeyMove(cards, 'a', 'ArrowDown', columns)).toEqual({ column: 'ideas', index: 1 });
+    expect(planKeyMove(cards, 'a', 'ArrowUp', columns)).toBeNull();
+  });
+
+  it('does not move a card whose column is not on the board', () => {
+    expect(planKeyMove([make('x', 'gone', 0)], 'x', 'ArrowRight', columns)).toBeNull();
+  });
+
+  it('keeps cards of any column when positions are renumbered', () => {
+    const jumbled = [make('a', 'ideas', 4), make('c', 'build', 9), make('d', 'backlog', 3)];
+    const out = normalize(jumbled);
+    expect(out.map((c) => [c.id, c.position])).toEqual([['d', 0], ['a', 0], ['c', 0]]);
+  });
+
+  it('moves a card across custom columns', () => {
+    const moved = moveWithin(cards, 'a', 'ship', 0);
+    expect(moved.find((c) => c.id === 'a')).toMatchObject({ column: 'ship', position: 0 });
+    expect(moved.find((c) => c.id === 'b')).toMatchObject({ column: 'ideas', position: 0 });
+  });
+});
+
+describe('labels and due dates', () => {
+  it('trims and de-duplicates labels and refuses long, many or non-text ones', () => {
+    expect(validateLabels([' a ', 'a', '', 'b'])).toEqual(['a', 'b']);
+    expect(() => validateLabels('a')).toThrow('labels must be a list of strings');
+    expect(() => validateLabels([1])).toThrow('label must be a string');
+    expect(() => validateLabels(['x'.repeat(31)])).toThrow('label must be at most 30 characters');
+    expect(() => validateLabels(Array.from({ length: 11 }, (_, i) => `l${i}`))).toThrow('at most 10 labels');
+  });
+
+  it('accepts real dates only and treats empty as no date', () => {
+    expect(validateDue('2028-02-29')).toBe('2028-02-29');
+    expect(validateDue('')).toBeNull();
+    expect(validateDue(null)).toBeNull();
+    for (const value of ['2027-02-29', '2026-13-01', '2026-1-1', 'soon', 20261201]) expect(() => validateDue(value)).toThrow('due must be a date written as YYYY-MM-DD');
+  });
+
+  it('checks the column against the ids a board has, and keeps the server default', () => {
+    expect(parseClientMessage({ type: 'card_create', title: 'x', column: 'ship' }, ['ideas', 'ship'])).toMatchObject({ column: 'ship' });
+    expect(() => parseClientMessage({ type: 'card_create', title: 'x', column: 'done' }, ['ideas', 'ship'])).toThrow('column must be one of ideas, ship');
+    expect(parseClientMessage({ type: 'card_create', title: 'x', column: 'done' })).toMatchObject({ column: 'done' });
+    expect(parseClientMessage({ type: 'card_create', title: 'x' }, ['ideas', 'ship'])).toMatchObject({ column: 'ideas' });
+  });
+
+  it('keeps labels and due out of the message unless they were sent', () => {
+    expect(parseClientMessage({ type: 'card_create', title: 'x', column: 'done' })).not.toHaveProperty('labels');
+    expect(parseClientMessage({ type: 'card_update', id: 'a', title: 'x', version: 1, labels: ['a'], due: '2026-12-01' })).toMatchObject({ labels: ['a'], due: '2026-12-01' });
   });
 });

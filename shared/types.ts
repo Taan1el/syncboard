@@ -5,13 +5,24 @@ export const COLUMNS = [
   { id: 'done', title: 'Done' },
 ] as const;
 
-export type ColumnId = (typeof COLUMNS)[number]['id'];
+/** A column id. The server board uses the four ids in COLUMNS, a browser workspace board defines its own. */
+export type ColumnId = string;
+
+export interface BoardColumn {
+  id: ColumnId;
+  title: string;
+}
 
 export const LIMITS = {
   titleMax: 120,
   contentMax: 2000,
   nameMax: 40,
   idMax: 64,
+  labelMax: 30,
+  labelsMax: 10,
+  columnTitleMax: 60,
+  boardTitleMax: 80,
+  boardDescriptionMax: 300,
 } as const;
 
 export interface Board {
@@ -20,6 +31,8 @@ export interface Board {
   description: string;
   created_at: string;
   updated_at: string;
+  /** Set by a browser workspace. The server board always uses COLUMNS. */
+  columns?: BoardColumn[];
 }
 
 export interface CanvasCard {
@@ -35,6 +48,10 @@ export interface CanvasCard {
   locked_by: string | null;
   updated_by: string;
   updated_at: string;
+  /** Short tags. Only a browser workspace stores them. */
+  labels?: string[];
+  /** Due date as YYYY-MM-DD, or null. Only a browser workspace stores it. */
+  due?: string | null;
 }
 
 export interface UserPresence {
@@ -62,9 +79,9 @@ export interface ActivityEntry {
 
 export type ClientWsMessage =
   | { type: 'join_board'; board_id: string; user_name: string; color: string }
-  | { type: 'card_create'; title: string; content: string; column: ColumnId }
+  | { type: 'card_create'; title: string; content: string; column: ColumnId; labels?: string[]; due?: string | null }
   | { type: 'card_move'; id: string; column: ColumnId; index: number; version: number }
-  | { type: 'card_update'; id: string; title: string; content: string; version: number }
+  | { type: 'card_update'; id: string; title: string; content: string; version: number; labels?: string[]; due?: string | null }
   | { type: 'card_lock'; id: string }
   | { type: 'card_unlock'; id: string }
   | { type: 'card_delete'; id: string }
