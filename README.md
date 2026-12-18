@@ -88,6 +88,12 @@ Nothing is required for the defaults above. See `server/.env.example` and `clien
 | `PORT` | server | `4000` | Port for HTTP and WebSocket. |
 | `SYNCBOARD_DB` | server | `data/syncboard.db` under the working directory | SQLite file. `data/` and `*.db` are git-ignored. |
 | `CLIENT_DIST` | server | `client/dist` | Directory with the built client. |
+| `LOG_LEVEL` | server | `info` (`silent` under test) | Level of the JSON logs: `trace`, `debug`, `info`, `warn`, `error`, `fatal` or `silent`. |
+| `SYNCBOARD_TRUST_PROXY` | server | off | Number of reverse proxies in front of the server (1 to 10). Only then is `X-Forwarded-For` used for the client address. A value that is not a whole number stops the server at start. |
+| `SYNCBOARD_CORS_ORIGINS` | server | none | Comma separated origins, such as `https://app.example.com`, that may call `/api` from another site. Empty means no cross-origin access. `*` and `null` are refused. |
+| `SYNCBOARD_RATE_WINDOW_SECONDS` | server | `60` | Length of the rate limit window. |
+| `SYNCBOARD_RATE_READS` | server | `600` | `GET` requests per client in a window. |
+| `SYNCBOARD_RATE_WRITES` | server | `60` | `POST` requests per client in a window. |
 | `VITE_API_TARGET` | client (dev only) | `http://localhost:4000` | Where the Vite dev server proxies `/api` and `/ws`. |
 
 ## Scripts
@@ -150,11 +156,17 @@ docs/adr/          Decision records
 
 ## API reference
 
-Responses are `{ "success": true, "data": ... }` or `{ "success": false, "error": "..." }`.
+Responses are `{ "success": true, "data": ... }`. Failures are problem documents (`application/problem+json`, RFC 9457) that also keep the older fields: `{ "type": "about:blank", "title": "Bad Request", "status": 400, "detail": "...", "instance": "urn:syncboard:request:<id>", "success": false, "error": "..." }`. A 500 never carries a stack trace, SQL or a file path; the details go to the log.
+
+Every response has an `X-Request-Id`. Send your own (letters, digits, `.`, `_`, `-`, up to 64 characters) to follow a request through the logs; otherwise one is generated. API answers are sent with `Cache-Control: no-store`.
+
+Requests are checked before they run: a body over 16 KB gets `413`, a body that is not `application/json` gets `415`, and a body with a field the route does not take, a query parameter it does not take, or a board id that is not letters, digits, `-` or `_` (64 at most) gets `400`. Past the rate limit a client gets `429` with `Retry-After`. Frames over 32 KB close the WebSocket.
 
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/api/health` | Health check. |
+| `GET` | `/livez` | Liveness: answers 200 while the process runs. Checks nothing else. |
+| `GET` | `/readyz` | Readiness: pings the database. `503` when it cannot be reached and while the server shuts down. |
 | `GET` | `/api/boards` | List boards. |
 | `POST` | `/api/boards` | Create a board. Body: `title`, optional `description`. |
 | `GET` | `/api/boards/:id` | One board, `404` if unknown. |
@@ -184,7 +196,7 @@ Server to client: `board_sync` (board, cards, presences, activity, your client i
 npm test
 ```
 
-The server suite (100 tests) covers the board rules and their edge cases, frame validation, the hub, the REST routes, SQLite persistence across a restart and live WebSocket sessions. The client suite (117 tests) uses React Testing Library with fake timers for the sample-room flows (adding, editing, moving, locking, deleting, switching boards, resetting the demo, error and reconnect handling), plus the reducer, the move planning and the reconnect backoff. The workspace tests run against an in-memory IndexedDB and a pair of linked fake channels standing in for two tabs: store operations, revision checks that refuse a stale write, live sync and card locks between tabs, the lock race, the board file round trip with strict validation, the Trello import against a synthetic fixture, CSV, keyboard moves across a board's own columns, and the screens for boards, columns, import, export and clearing. Other tests build the Pages site and check its Content-Security-Policy, its manifest and the behavior of its service worker.
+The server suite (171 tests) covers the board rules and their edge cases, frame validation, the hub, the REST routes, SQLite persistence across a restart and live WebSocket sessions, plus the response headers, body and input limits, problem responses, rate limits, probes, shutdown handler, logging and container files. The client suite (145 tests) uses React Testing Library with fake timers for the sample-room flows (adding, editing, moving, locking, deleting, switching boards, resetting the demo, error and reconnect handling), plus the reducer, the move planning and the reconnect backoff. The workspace tests run against an in-memory IndexedDB and a pair of linked fake channels standing in for two tabs: store operations, revision checks that refuse a stale write, live sync and card locks between tabs, the lock race, the board file round trip with strict validation, the Trello import against a synthetic fixture, CSV, keyboard moves across a board's own columns, and the screens for boards, columns, import, export and clearing. Other tests build the Pages site and check its Content-Security-Policy, its manifest and the behavior of its service worker.
 
 The client suite also includes automated accessibility checks (axe, WCAG 2 A and AA rules) for the board, the card dialogs, the activity rail, the update notice and every workspace screen. jsdom cannot compute colors, so color contrast is checked outside the test suite, in a real browser at 1440, 768 and 390 pixels wide.
 
@@ -194,23 +206,23 @@ The client suite also includes automated accessibility checks (axe, WCAG 2 A and
 ```bash
 docker compose up --build
 ```
-Open http://localhost:4000. The image builds the client and the server, serves the client from the same process, and keeps the database in the `syncboard-data` volume at `/app/data`. CI builds the image on every push to `main`.
+Open http://localhost:4000. The image builds the client and the server, serves the client from the same process, and keeps the database in the `syncboard-data` volume at `/app/data`. The container runs as the unprivileged `node` user, so a data volume created by an earlier release is owned by `root`; change its owner to user 1000 once (for example with a one-off `chown -R 1000:1000` on its contents) before you upgrade. Its health check calls `/livez`. On SIGTERM or SIGINT the server reports not ready, stops accepting connections, closes idle and WebSocket connections, closes the database and exits; it is forced to exit after 10 seconds. Logs are JSON lines on stdout with a request id, and passwords, tokens, cookies and authorization headers are redacted. CI builds the image on every push to `main`, starts it, and checks `/livez`, `/readyz`, the page headers and that it is not running as root.
 
 ### GitHub Pages
 `.github/workflows/pages.yml` builds `npm run build:pages` and deploys `client/dist`. The deploy job only runs when the repository is public.
 
-The Pages build is a local-first app. It carries a Content-Security-Policy meta tag that allows only its own origin (a test asserts the built `index.html` has it and names no external URL), a web app manifest and a service worker. The worker fetches the start page from the network first and falls back to its cached copy offline, precaches with fresh requests, and deletes older caches when it activates. When a new version is installed and waiting, the page shows "A new version is ready." with a Reload button; it never reloads by itself, so typing in a dialog is not lost.
+The Pages build is a local-first app. It carries a Content-Security-Policy meta tag that allows only its own origin (a test asserts the built `index.html` has it and names no external URL), a web app manifest and a service worker. The page workspace asks the browser once, after the first save, to keep its data when space runs low, and says plainly whether it agreed; if the browser refuses a write because storage is full, the message tells you to export a backup file and free space. The worker fetches the start page from the network first and falls back to its cached copy offline, precaches with fresh requests, and deletes older caches when it activates. When a new version is installed and waiting, the page shows "A new version is ready." with a Reload button; it never reloads by itself, so typing in a dialog is not lost.
 
 ## Design notes and limitations
 
 - Type is Epilogue for headings, Karla for text and Inconsolata for numbers, all self-hosted. One blue accent; green and amber appear only as status dots and labels. No gradients and no shadows except on the dialog and the message toast.
 - The server is a single process. Presence and locks live in its memory, so running several instances behind a load balancer would need a shared bus that is not built.
-- There is no authentication. Anyone who can reach the server can join any board under any name.
+- There is no authentication. Anyone who can reach the server can join any board under any name. The rate limit counts requests by client address, so put the server behind a proxy that sets `SYNCBOARD_TRUST_PROXY` correctly, or accept that every client behind one proxy shares one budget. WebSocket frames are not rate limited.
 - Last write wins. There is no undo, and no merging of text edits.
 - The live client waits for a fresh board sync after reconnect before sending edits. Open card drafts stay in the dialog; an edit lock is requested again before saving. Edits are not queued while disconnected.
 - The `node:sqlite` module is experimental in Node 22 and 24.
 - On the server, boards are created through the API. In the browser workspace they are created from the page.
-- Touch screens cannot drag rows (HTML drag and drop does not fire for touch); they use the column select in the edit dialog.
+- Touch screens cannot drag rows (HTML drag and drop does not fire for touch); they use the column select in the edit dialog. Reordering inside one column without dragging is possible only with the arrow keys on a card's handle.
 - The activity feed keeps the last 30 entries in view and shows times in UTC.
 
 ## Roadmap
