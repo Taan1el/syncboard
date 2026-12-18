@@ -72,6 +72,19 @@ describe('database file', () => {
     db.close();
   });
 
+  it('sets the same pragmas on every connection', () => {
+    const file = path.join(dir, 'pragmas.db');
+    for (let i = 0; i < 2; i += 1) {
+      const db = createDatabase(file);
+      const read = (name: string) => Object.values(db.prepare(`PRAGMA ${name};`).get() as Record<string, unknown>)[0];
+      expect(read('busy_timeout')).toBe(5000);
+      expect(read('synchronous')).toBe(1);
+      expect(read('foreign_keys')).toBe(1);
+      expect(read('journal_mode')).toBe('wal');
+      db.close();
+    }
+  });
+
   it('creates missing parent directories and honours SYNCBOARD_DB', () => {
     const target = path.join(dir, 'nested', 'deeper', 'env.db');
     process.env.SYNCBOARD_DB = target;
