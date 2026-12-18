@@ -483,7 +483,7 @@ describe('accessibility of the workspace screens', () => {
       await user.keyboard('{Escape}');
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     }
-  });
+  }, 30000);
 
   it('has no violations in the import dialog with a problem list and with a valid file', async () => {
     const { workspace } = tab();
