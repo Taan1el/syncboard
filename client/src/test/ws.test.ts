@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { HEARTBEAT_MS, openConnection, retryDelay } from '../services/ws';
+import { HEARTBEAT_MS, createWsServices, failureMessage, isJsonType, openConnection, retryDelay } from '../services/ws';
 
 class FakeSocket {
   static OPEN = 1;
@@ -100,5 +100,40 @@ describe('openConnection', () => {
     conn.close();
     vi.advanceTimersByTime(60_000);
     expect(FakeSocket.instances).toHaveLength(1);
+  });
+});
+
+describe('failed requests', () => {
+  const problem = (status: number, body: unknown, type = 'application/problem+json; charset=utf-8') =>
+    new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'Content-Type': type } });
+
+  it('treats problem+json as JSON', () => {
+    expect(isJsonType('application/json')).toBe(true);
+    expect(isJsonType('application/json; charset=utf-8')).toBe(true);
+    expect(isJsonType('application/problem+json; charset=utf-8')).toBe(true);
+    expect(isJsonType('text/html')).toBe(false);
+    expect(isJsonType('text/plain+json')).toBe(false);
+    expect(isJsonType(null)).toBe(false);
+  });
+
+  it('reads the detail of a problem response', async () => {
+    const res = problem(429, { type: 'about:blank', title: 'Too Many Requests', status: 429, detail: 'Too many requests. Wait before trying again.', error: 'Too many requests. Wait before trying again.' });
+    expect(await failureMessage(res)).toBe('Boards request failed with status 429: Too many requests. Wait before trying again.');
+  });
+
+  it('falls back to the older error field, then to the status alone', async () => {
+    expect(await failureMessage(problem(404, { success: false, error: 'Not found' }, 'application/json'))).toBe('Boards request failed with status 404: Not found');
+    expect(await failureMessage(problem(500, 'not json at all'))).toBe('Boards request failed with status 500');
+    expect(await failureMessage(problem(502, '<html>bad gateway</html>', 'text/html'))).toBe('Boards request failed with status 502');
+  });
+
+  it('puts the reason in the error the board list throws', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(problem(503, { detail: 'The database is not available.' }));
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(createWsServices().loadBoards()).rejects.toThrow('The database is not available.');
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

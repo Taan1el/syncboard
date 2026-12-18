@@ -77,13 +77,32 @@ export function openConnection(handlers: ConnectHandlers, options: WsOptions = {
   };
 }
 
+/** True for application/json and for structured types such as application/problem+json. */
+export function isJsonType(contentType: string | null): boolean {
+  const type = (contentType ?? '').split(';')[0].trim().toLowerCase();
+  return type === 'application/json' || (type.startsWith('application/') && type.endsWith('+json'));
+}
+
+/** Why a request failed: the status, plus the `detail` of a problem response or the older `error` field when the body has one. */
+export async function failureMessage(res: Response): Promise<string> {
+  const base = `Boards request failed with status ${res.status}`;
+  if (!isJsonType(res.headers.get('content-type'))) return base;
+  try {
+    const body = (await res.json()) as { detail?: unknown; error?: unknown };
+    const reason = typeof body.detail === 'string' ? body.detail : typeof body.error === 'string' ? body.error : '';
+    return reason ? `${base}: ${reason}` : base;
+  } catch {
+    return base;
+  }
+}
+
 export function createWsServices(options: WsOptions = {}): Services {
   return {
     isDemo: false,
     defaultName: 'Guest',
     async loadBoards(): Promise<Board[]> {
       const res = await fetch('/api/boards');
-      if (!res.ok) throw new Error(`Boards request failed with status ${res.status}`);
+      if (!res.ok) throw new Error(await failureMessage(res));
       const json = await res.json();
       return json.data ?? [];
     },
