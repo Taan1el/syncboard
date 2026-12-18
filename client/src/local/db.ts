@@ -25,6 +25,35 @@ export class BoardMissingError extends Error {
   }
 }
 
+const EXPORT_HINT = 'Export a backup file, free some space, then try again. What is on screen is unchanged.';
+
+/** The browser refused a write because storage is full. */
+export class StorageFullError extends Error {
+  constructor() {
+    super(`Browser storage is full, so this change was not saved. ${EXPORT_HINT}`);
+  }
+}
+
+/** The browser could not write the change for another reason. */
+export class StorageWriteError extends Error {
+  constructor() {
+    super(`Browser storage refused this change, so it was not saved. ${EXPORT_HINT}`);
+  }
+}
+
+const DOM_FAILURES = new Set([
+  'QuotaExceededError', 'AbortError', 'UnknownError', 'ConstraintError', 'DataError', 'DataCloneError',
+  'InvalidStateError', 'ReadOnlyError', 'TransactionInactiveError', 'NotFoundError', 'NotAllowedError', 'SecurityError',
+]);
+
+/** Turns what a failed write threw into a message that says what to do. Errors of our own pass through. */
+export function writeFailure(error: unknown): Error {
+  const name = (error as { name?: unknown } | null | undefined)?.name;
+  if (name === 'QuotaExceededError') return new StorageFullError();
+  if (error == null || (typeof name === 'string' && DOM_FAILURES.has(name))) return new StorageWriteError();
+  return error instanceof Error ? error : new StorageWriteError();
+}
+
 type Migration = (database: IDBDatabase, transaction: IDBTransaction) => void;
 
 // One migration per database version. IndexedDB runs the whole upgrade in one
@@ -49,9 +78,26 @@ interface Stores {
 
 type Work<T> = (stores: Stores, finish: (value: T) => void, fail: (error: Error) => void) => void;
 
+/** What a handler threw inside a transaction, kept so the abort can report it. */
+const thrown = new WeakMap<IDBTransaction, unknown>();
+
+/** Runs `work` inside a request handler. If it throws, the transaction is aborted and the error is reported instead of being lost. */
+function guarded(transaction: IDBTransaction, work: () => void): void {
+  try {
+    work();
+  } catch (error) {
+    thrown.set(transaction, error);
+    try {
+      transaction.abort();
+    } catch {
+      // Already finished.
+    }
+  }
+}
+
 function get<T>(store: IDBObjectStore, key: IDBValidKey, then: (value: T | undefined) => void): void {
   const request = store.get(key);
-  request.onsuccess = () => then(request.result as T | undefined);
+  request.onsuccess = () => guarded(store.transaction, () => then(request.result as T | undefined));
 }
 
 /**
@@ -113,7 +159,10 @@ export class WorkspaceDb {
         let value: T | undefined;
         let failure: Error | undefined;
         transaction.oncomplete = () => resolve(value as T);
-        transaction.onabort = () => reject(failure ?? transaction.error ?? new Error('Browser storage failed.'));
+        transaction.onabort = () => {
+          const cause = failure ?? thrown.get(transaction) ?? transaction.error;
+          reject(mode === 'readwrite' ? writeFailure(cause) : cause ?? new Error('Browser storage failed.'));
+        };
         transaction.onerror = () => { /* the abort handler reports it */ };
         const fail = (error: Error) => {
           failure = error;
@@ -215,7 +264,7 @@ export class WorkspaceDb {
     return this.transact<StoredBoard[]>('readwrite', ({ boards, meta }, finish, fail) => {
       get<number>(meta, SEQ_KEY, (seq) => {
         const request = boards.getAllKeys();
-        request.onsuccess = () => {
+        request.onsuccess = () => guarded(boards.transaction, () => {
           const existing = new Set(request.result as string[]);
           const clash = newBoards.find((b) => existing.has(b.id));
           if (clash) return fail(new Error(`A board with the id ${clash.id} already exists.`));
@@ -225,7 +274,7 @@ export class WorkspaceDb {
           meta.put(next, SEQ_KEY);
           meta.put(true, UNBACKED_KEY);
           finish(saved);
-        };
+        });
       });
     });
   }

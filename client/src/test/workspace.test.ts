@@ -1,7 +1,8 @@
 // @vitest-environment node
-import { afterEach, describe, expect, it } from 'vitest';
+import { IDBObjectStore } from 'fake-indexeddb';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { describeActivity } from '../../../shared/board';
-import { WorkspaceDb, SavedWorkspaceError, StaleWriteError } from '../local/db';
+import { WorkspaceDb, SavedWorkspaceError, StaleWriteError, StorageFullError, StorageWriteError, writeFailure } from '../local/db';
 import type { LocalWorkspace } from '../local/engine';
 import { newStoredBoard } from '../local/model';
 import { connectClient, createBus, freshFactory, join, openTab, settle } from './helpers/tabs';
@@ -358,5 +359,137 @@ describe('importing boards', () => {
     expect((await a.readAll()).map((x) => x.title)).toEqual(['New']);
     await expect(b.api.renameBoard(board.id, 'Stale rename', '')).rejects.toBeInstanceOf(StaleWriteError);
     expect((await a.readAll())[0].title).toBe('New');
+  });
+});
+
+describe('storage failures', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const full = () => new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+
+  it('says what to do when storage is full and keeps what is saved', async () => {
+    const db = new WorkspaceDb(freshFactory(), 'db');
+    const [board] = await db.add([newStoredBoard('b1', 'Plan', '', stamp)]);
+    const quota = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw full(); });
+    const error = await db.mutate('b1', board.rev, (b) => ({ ...b, title: 'Changed' })).catch((reason: unknown) => reason);
+    expect(error).toBeInstanceOf(StorageFullError);
+    expect((error as Error).message).toMatch(/storage is full/i);
+    expect((error as Error).message).toMatch(/Export a backup file/);
+    quota.mockRestore();
+    expect(await db.getBoard('b1')).toEqual(board);
+    expect((await db.mutate('b1', board.rev, (b) => ({ ...b, title: 'Changed' }))).title).toBe('Changed');
+  });
+
+  it('names a full store when it refuses new boards too', async () => {
+    const db = new WorkspaceDb(freshFactory(), 'db');
+    vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw full(); });
+    await expect(db.add([newStoredBoard('b1', 'Plan', '', stamp)])).rejects.toBeInstanceOf(StorageFullError);
+    await expect(db.replaceAll([newStoredBoard('b1', 'Plan', '', stamp)])).rejects.toBeInstanceOf(StorageFullError);
+  });
+
+  it('turns any other storage failure into a plain message and lets our own errors through', () => {
+    expect(writeFailure(full())).toBeInstanceOf(StorageFullError);
+    expect(writeFailure(new DOMException('x', 'AbortError'))).toBeInstanceOf(StorageWriteError);
+    expect(writeFailure(new DOMException('x', 'UnknownError'))).toBeInstanceOf(StorageWriteError);
+    expect(writeFailure(null)).toBeInstanceOf(StorageWriteError);
+    expect(writeFailure(new StorageWriteError()).message).toMatch(/Export a backup file/);
+    const stale = new StaleWriteError();
+    expect(writeFailure(stale)).toBe(stale);
+    const own = new Error('No.');
+    expect(writeFailure(own)).toBe(own);
+  });
+
+  it('reports a failed save in the board and leaves the board as it was', async () => {
+    const ws = tab(freshFactory(), null);
+    const board = await ws.api.createBoard('Plan', '');
+    const client = connectClient(ws);
+    await client.send(join(board.id));
+    const quota = vi.spyOn(IDBObjectStore.prototype, 'put').mockImplementation(() => { throw full(); });
+    await client.send({ type: 'card_create', title: 'Too big', content: '', column: 'backlog' });
+    expect(client.last('error')?.message).toMatch(/storage is full.*Export a backup file/i);
+    expect(client.frames.filter((f) => f.type === 'card_created')).toHaveLength(0);
+    expect((await ws.readBoard(board.id))!.cards).toHaveLength(0);
+
+    quota.mockRestore();
+    await client.send({ type: 'card_create', title: 'Fits', content: '', column: 'backlog' });
+    expect(client.frames.filter((f) => f.type === 'card_created')).toHaveLength(1);
+    expect((await ws.readBoard(board.id))!.cards.map((c) => c.title)).toEqual(['Fits']);
+  });
+
+  it('shows a message when another tab blocks the database upgrade', async () => {
+    const blocking = {
+      open: () => {
+        const request = {} as IDBOpenDBRequest;
+        queueMicrotask(() => request.onblocked?.(new Event('blocked') as IDBVersionChangeEvent));
+        return request;
+      },
+    } as unknown as IDBFactory;
+    await expect(new WorkspaceDb(blocking, 'db').listBoards()).rejects.toThrow(/Close other SyncBoard tabs/);
+  });
+
+  it('closes its connection when another page upgrades the database, so the upgrade is not blocked', async () => {
+    const factory = freshFactory();
+    const db = new WorkspaceDb(factory, 'db');
+    await db.add([newStoredBoard('b1', 'Plan', '', stamp)]);
+    const outcome = await new Promise<string>((resolve) => {
+      const request = factory.open('db', 2);
+      request.onblocked = () => resolve('blocked');
+      request.onsuccess = () => {
+        request.result.close();
+        resolve('upgraded');
+      };
+    });
+    expect(outcome).toBe('upgraded');
+  });
+});
+
+describe('asking the browser to keep the data', () => {
+  const storage = (persisted: boolean, grant: boolean) => ({
+    persist: vi.fn().mockResolvedValue(grant),
+    persisted: vi.fn().mockResolvedValue(persisted),
+  });
+
+  it('asks once after the first save and reports that it was granted', async () => {
+    const mine = storage(false, true);
+    const ws = tab(freshFactory(), null, { storage: mine });
+    const board = await ws.api.createBoard('Plan', '');
+    const client = connectClient(ws);
+    await client.send(join(board.id));
+    await client.send({ type: 'card_create', title: 'One', content: '', column: 'backlog' });
+    await client.send({ type: 'card_create', title: 'Two', content: '', column: 'backlog' });
+    await settle();
+    expect(mine.persist).toHaveBeenCalledTimes(1);
+    expect(ws.persistence).toBe('granted');
+  });
+
+  it('reports a refusal', async () => {
+    const ws = tab(freshFactory(), null, { storage: storage(false, false) });
+    await ws.api.createBoard('Plan', '');
+    await settle();
+    expect(ws.persistence).toBe('denied');
+  });
+
+  it('does not ask again when the data is already kept', async () => {
+    const mine = storage(true, true);
+    const ws = tab(freshFactory(), null, { storage: mine });
+    await ws.api.createBoard('Plan', '');
+    await settle();
+    expect(mine.persist).not.toHaveBeenCalled();
+    expect(ws.persistence).toBe('granted');
+  });
+
+  it('says so when the browser cannot keep data', async () => {
+    const ws = tab(freshFactory(), null, { storage: null });
+    await ws.api.createBoard('Plan', '');
+    expect(ws.persistence).toBe('unsupported');
+  });
+
+  it('does not ask before anything is saved', async () => {
+    const mine = storage(false, true);
+    const ws = tab(freshFactory(), null, { storage: mine });
+    await ws.listBoards();
+    await settle();
+    expect(mine.persist).not.toHaveBeenCalled();
+    expect(ws.persistence).toBe('unknown');
   });
 });

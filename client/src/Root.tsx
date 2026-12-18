@@ -17,11 +17,13 @@ export function readMode(): WorkspaceMode {
   }
 }
 
-function saveMode(mode: WorkspaceMode): void {
+/** False when the browser refused the write: the choice then lasts for this tab only. */
+function saveMode(mode: WorkspaceMode): boolean {
   try {
     window.localStorage.setItem(MODE_KEY, mode);
+    return true;
   } catch {
-    // Private mode: the choice lasts for this tab.
+    return false;
   }
 }
 
@@ -88,6 +90,7 @@ export function LocalApp({ injected, sample = defaultServices }: { injected?: Lo
   const [first, setFirst] = useState<string | undefined>();
   const [attempt, setAttempt] = useState(0);
   const [load, setLoad] = useState<Load>({ state: 'loading' });
+  const [notice, setNotice] = useState('');
   const opened = useMemo(() => {
     try {
       return { workspace: injected ?? sharedWorkspace(), failure: '' };
@@ -120,7 +123,7 @@ export function LocalApp({ injected, sample = defaultServices }: { injected?: Lo
   }, [mode, workspace, opened.failure, attempt]);
 
   const switchMode = (next: WorkspaceMode, boardId?: string) => {
-    saveMode(next);
+    setNotice(saveMode(next) ? '' : 'This browser could not save your choice of data source, so it lasts for this tab only. Free some space in browser storage to keep it.');
     setFirst(boardId);
     setMode(next);
   };
@@ -135,7 +138,7 @@ export function LocalApp({ injected, sample = defaultServices }: { injected?: Lo
       <App
         key="sample"
         services={sample}
-        local={workspace ? { mode, onMode: switchMode, workspace } : undefined}
+        local={workspace ? { mode, onMode: switchMode, workspace, notice } : undefined}
       />
     );
   }
@@ -159,7 +162,7 @@ export function LocalApp({ injected, sample = defaultServices }: { injected?: Lo
       />
     );
   }
-  return <App key="workspace" services={services} local={{ mode, onMode: switchMode, workspace }} initialBoardId={first} />;
+  return <App key="workspace" services={services} local={{ mode, onMode: switchMode, workspace, notice }} initialBoardId={first} />;
 }
 
 export function Root() {

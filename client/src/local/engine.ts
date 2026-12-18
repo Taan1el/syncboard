@@ -52,7 +52,12 @@ export interface LocalOptions {
   helloWaitMs?: number;
   heartbeatMs?: number;
   peerTtlMs?: number;
+  /** Browser storage manager, asked once after the first save to keep the data. Null for a browser without one. */
+  storage?: Pick<StorageManager, 'persist' | 'persisted'> | null;
 }
+
+/** Whether the browser agreed to keep the saved data when it runs low on space. */
+export type Persistence = 'unknown' | 'granted' | 'denied' | 'unsupported';
 
 interface Peer {
   id: string;
@@ -136,9 +141,13 @@ export class LocalWorkspace {
   private counter = 0;
   private unbackedChanges = false;
   private disposed = false;
+  private storage: LocalOptions['storage'];
+  private persistAsked = false;
+  private persistState: Persistence = 'unknown';
 
   constructor(options: LocalOptions) {
     this.db = options.db;
+    this.storage = options.storage === undefined ? (typeof navigator === 'undefined' ? null : navigator.storage ?? null) : options.storage;
     this.now = options.now ?? Date.now;
     this.newId = options.newId ?? randomId;
     this.tabId = options.tabId ?? randomId();
@@ -336,7 +345,33 @@ export class LocalWorkspace {
     this.boardListeners.forEach((listener) => listener());
   }
 
+  /** After the first save, asks the browser once to keep the data. The answer is shown with the workspace status. */
+  private requestPersistence(): void {
+    if (this.persistAsked) return;
+    this.persistAsked = true;
+    const storage = this.storage;
+    if (!storage || typeof storage.persist !== 'function') {
+      this.setPersistence('unsupported');
+      return;
+    }
+    void (async () => {
+      try {
+        const kept = (typeof storage.persisted === 'function' && (await storage.persisted())) || (await storage.persist());
+        this.setPersistence(kept ? 'granted' : 'denied');
+      } catch {
+        this.setPersistence('denied');
+      }
+    })();
+  }
+
+  private setPersistence(value: Persistence): void {
+    if (this.persistState === value) return;
+    this.persistState = value;
+    this.emitStatus();
+  }
+
   private setUnbacked(value: boolean): void {
+    if (value) this.requestPersistence();
     if (this.unbackedChanges === value) return;
     this.unbackedChanges = value;
     this.emitStatus();
@@ -481,6 +516,10 @@ export class LocalWorkspace {
 
   get unbacked(): boolean {
     return this.unbackedChanges;
+  }
+
+  get persistence(): Persistence {
+    return this.persistState;
   }
 
   subscribeStatus(listener: () => void): () => void {
@@ -796,6 +835,7 @@ export class LocalWorkspace {
         await this.db.replaceAll(incoming);
       }
       const boardIds = incoming.map((b) => b.id);
+      this.requestPersistence();
       this.send({ k: 'boards' });
       await this.refreshAll();
       await this.refreshBackupFlag();

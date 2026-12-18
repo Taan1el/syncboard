@@ -18,6 +18,8 @@ export interface LocalControls {
   /** Switches the data source. `boardId` is the board to open first. */
   onMode: (mode: WorkspaceMode, boardId?: string) => void;
   workspace: LocalWorkspace;
+  /** A standing message about this page's own settings, for example that a choice could not be saved. */
+  notice?: string;
 }
 
 interface WorkspaceBarProps {
@@ -28,6 +30,12 @@ interface WorkspaceBarProps {
   onImported: (result: ImportResult) => void;
   onCleared: () => void;
 }
+
+const PERSISTENCE_NOTE = {
+  granted: 'This browser agreed to keep your boards when it runs low on space.',
+  denied: 'This browser did not agree to keep your boards, so it may clear them when it runs low on space. A backup file is the safe copy.',
+  unsupported: 'This browser cannot mark storage as kept, so it may clear your boards when it runs low on space. A backup file is the safe copy.',
+} as const;
 
 /** A file name from a board title: lowercase words joined by dashes. */
 export function fileSlug(title: string): string {
@@ -42,6 +50,11 @@ export function WorkspaceBar({ local, boardId, boards, onImported, onCleared }: 
     (listener) => workspace.subscribeStatus(listener),
     () => workspace.unbacked,
     () => false
+  );
+  const persistence = useSyncExternalStore(
+    (listener) => workspace.subscribeStatus(listener),
+    () => workspace.persistence,
+    () => 'unknown' as const
   );
   const [importing, setImporting] = useState(false);
   const [clearing, setClearing] = useState<string | null>(null);
@@ -146,6 +159,7 @@ export function WorkspaceBar({ local, boardId, boards, onImported, onCleared }: 
       </p>
       <div role="status" className="workspace-status">
         {flash && <p className="workspace-note">{flash}</p>}
+        {local.notice && <p className="workspace-note">{local.notice}</p>}
         {inWorkspace && unbacked && (
           <p className="workspace-note">
             Changes are saved in this browser only.{' '}
@@ -154,6 +168,7 @@ export function WorkspaceBar({ local, boardId, boards, onImported, onCleared }: 
             </button>
           </p>
         )}
+        {inWorkspace && persistence !== 'unknown' && <p className="workspace-note">{PERSISTENCE_NOTE[persistence]}</p>}
         {inWorkspace && !workspace.syncAvailable && (
           <p className="workspace-note">This browser cannot sync tabs, so each tab shows its own copy until you reload it.</p>
         )}
