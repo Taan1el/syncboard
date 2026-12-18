@@ -4,6 +4,41 @@ All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+## [1.2.0] - 2026-12-18
+
+### Added
+- `GET /livez` (always 200 while the process runs) and `GET /readyz` (pings the database; 503 while the database is unreachable and while the server shuts down). `/api/health` stays.
+- JSON logs on stdout with a request id per request. A valid `X-Request-Id` from the caller is used and echoed, otherwise one is generated. Passwords, tokens, cookies and authorization headers are redacted. Logs are quiet under test; `LOG_LEVEL` sets the level.
+- Rate limits on the API: 600 `GET` and 60 `POST` requests per client address per minute by default, answered with `429` and `Retry-After`. `SYNCBOARD_RATE_WINDOW_SECONDS`, `SYNCBOARD_RATE_READS` and `SYNCBOARD_RATE_WRITES` change them.
+- `SYNCBOARD_TRUST_PROXY` (a hop count, off by default) and `SYNCBOARD_CORS_ORIGINS` (an exact list of origins, none by default). A bad value stops the server at start with a message that names it.
+- A graceful shutdown on SIGTERM and SIGINT: readiness fails first, idle and WebSocket connections are closed, the database is closed, and the process exits after 10 seconds at the latest.
+- The workspace asks the browser once, after the first save, to keep its data when space runs low, and says plainly whether it agreed.
+- A summary with a link to the field when a card, board or column form fails, and an explanation beside the name field when it is emptied. Typed values are kept.
+- Tests for each of these, for the full-storage path, for blocked and upgraded database connections, and for focus after a delete.
+
+### Changed
+- Errors from the API are `application/problem+json` documents (`type`, `title`, `status`, `detail`, and `instance` for the request). `success` and `error` are still in the body.
+- The API refuses what it does not take: a body over 16 KB (413), a body that is not JSON (415), unknown body fields, unknown query parameters and malformed board ids (400). The body limit was 100 KB.
+- WebSocket frames over 32 KB close the connection.
+- CORS is off unless origins are listed. It was open to every origin.
+- The Docker image runs as the `node` user and its health check calls `/livez` with node. A data volume created by an earlier release is owned by root and needs its owner changed to user 1000. CI also checks `/livez`, `/readyz`, the page headers and that the container is not root.
+- SQLite connections set `synchronous=NORMAL` and a 5 second busy timeout, next to WAL and foreign keys.
+- Deleting a card, a column or any item that held focus moves focus to the next card or the column heading, and the delete confirmation moves focus to the button that replaces the one pressed.
+- A message that appears over the focused control scrolls the control back into view.
+- The card form no longer relies on the browser's own required-field bubble.
+
+### Fixed
+- After a WebSocket reconnect the live client waits for a fresh board sync before sending edits, asks for the edit lock again for an open draft, and saves against the card's current version. The sample data and the browser workspace are not affected.
+- The activity feed refuses a `limit` that is not a whole number from 1 to 100.
+- A full browser storage, or any other refused write, now says what to do (export a backup file, free space) and leaves the board as it was. A name or data source choice that cannot be saved is reported too.
+
+### Security
+- Responses carry Content-Security-Policy (the Pages policy plus `object-src 'none'` and `frame-ancestors 'none'`), HSTS, nosniff, Referrer-Policy `strict-origin-when-cross-origin`, a Permissions-Policy denying camera, microphone and geolocation, and Cross-Origin-Opener-Policy `same-origin`. `X-Powered-By` is gone and API answers are `no-store`.
+- A 500 returns a generic body; stack traces, SQL and file paths stay in the log.
+- Workflow actions are pinned to commit SHAs.
+
 ## [1.1.0] - 2026-12-13
 
 ### Added
@@ -16,15 +51,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A readable message and a working Clear workspace when saved data cannot be read.
 - One line in the page and the README that sync is between tabs of this browser only, and that working with other people needs the server version.
 - Tests for the store, revision checks, tab sync and locks, file import and export, the Trello import, CSV, keyboard moves and the new screens, including accessibility checks.
+- A test that reads the stylesheet for every container that can scroll and checks it is reachable from the keyboard in the board and both card dialogs. Real-browser contrast and scroll checks at three widths found nothing to fix.
+- Automated accessibility tests (axe, WCAG 2 A and AA rules) for the board, the edit and new card dialogs and the activity rail, plus a check that every drag handle has a name and works from the keyboard. Color contrast is verified outside jsdom. The checks found no violations in the current UI, so no product code changed.
 
 ### Fixed
 - Moving a card to another column with the arrow keys dropped focus from its handle, so a second key press did nothing. Focus now stays on the handle.
-
-## [Unreleased]
-
-### Added
-- A test that reads the stylesheet for every container that can scroll and checks it is reachable from the keyboard in the board and both card dialogs. Real-browser contrast and scroll checks at three widths found nothing to fix.
-- Automated accessibility tests (axe, WCAG 2 A and AA rules) for the board, the edit and new card dialogs and the activity rail, plus a check that every drag handle has a name and works from the keyboard. Color contrast is verified outside jsdom. The checks found no violations in the current UI, so no product code changed.
 
 ## [1.0.0] - 2026-10-02
 
