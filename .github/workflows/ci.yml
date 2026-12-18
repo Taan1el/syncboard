@@ -39,11 +39,11 @@ jobs:
           done
           test "$ok" = "1"
           grep -qi '<div id="root"' index.html
-          healthy=0
-          for p in /health /api/health /healthz; do
-            if curl -fsS http://127.0.0.1:4000$p > /dev/null; then echo "health ok at $p"; healthy=1; break; fi
-          done
-          test "$healthy" = "1"
+          curl -fsS http://127.0.0.1:4000/livez | grep -q '"live"'
+          curl -fsS http://127.0.0.1:4000/readyz | grep -q '"ready":true'
+          curl -fsS http://127.0.0.1:4000/api/health > /dev/null
+          test "$(docker exec syncboard id -u)" != "0"
+          curl -fsSI http://127.0.0.1:4000/ | grep -qi '^content-security-policy:'
       - name: Container logs
         if: always()
         run: docker logs syncboard || true
