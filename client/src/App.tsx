@@ -67,11 +67,15 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
   const [boardDialog, setBoardDialog] = useState<BoardDialogState>(null);
   const [columnDialog, setColumnDialog] = useState<{ column: BoardColumn | null } | null>(null);
   const [boardsLoaded, setBoardsLoaded] = useState(false);
+  const [synced, setSynced] = useState(false);
   const workspace = services.workspace;
+  // Only a WebSocket server can go stale across a reconnect. The sample data and the
+  // browser workspace are local and already check revisions.
+  const remote = !services.isDemo && !workspace;
 
   const conn = useRef<Connection | null>(null);
-  const live = useRef({ boardId, name });
-  live.current = { boardId, name };
+  const live = useRef({ boardId, name, dialog });
+  live.current = { boardId, name, dialog };
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const say = useCallback((text: string) => {
@@ -114,10 +118,15 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
           if (!msg.message.startsWith('Board not found')) join();
           return;
         }
+        if (msg.type === 'board_sync' && msg.board.id === live.current.boardId && !services.isDemo && !services.workspace) {
+          setSynced(true);
+          if (live.current.dialog?.card) c.send({ type: 'card_lock', id: live.current.dialog.card.id });
+        }
         dispatch({ kind: 'server', msg });
       },
       onStatus: (s, retry) => {
         setStatus(s);
+        if (s !== 'open') setSynced(false);
         setRetryInMs(retry);
       },
     });
@@ -136,8 +145,15 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
   const me = state.userName ?? name;
   const boardInfo = state.board ?? boards.find((b) => b.id === boardId) ?? null;
   const columns: readonly BoardColumn[] = boardInfo?.columns ?? COLUMNS;
+  const canEdit = !remote || (status === 'open' && synced && state.board?.id === boardId);
+  const requireConnection = () => {
+    if (canEdit) return true;
+    say('Waiting for the board to reconnect and sync. Your draft is still here.');
+    return false;
+  };
 
   const move = (id: string, column: ColumnId, index: number) => {
+    if (!requireConnection()) return;
     const card = state.cards.find((c) => c.id === id);
     if (!card) return;
     dispatch({ kind: 'move', id, column, index });
@@ -154,6 +170,7 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
   };
 
   const openEdit = (card: CanvasCard) => {
+    if (!requireConnection()) return;
     if (card.locked_by && card.locked_by !== me) {
       say(`${card.locked_by} is editing "${card.title}".`);
       return;
@@ -168,6 +185,7 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
   };
 
   const save = (draft: CardDraft) => {
+    if (!requireConnection()) return;
     const card = dialog?.card;
     if (!card) {
       conn.current?.send({
@@ -180,12 +198,25 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
       setDialog(null);
       return;
     }
+    let version = card.version;
+    if (remote) {
+      const current = state.cards.find((item) => item.id === card.id);
+      if (!current) {
+        say('This card is no longer on the board. Close the draft and refresh.');
+        return;
+      }
+      if (current.locked_by !== me) {
+        say('Waiting for the edit lock. Your draft is still here.');
+        return;
+      }
+      version = current.version;
+    }
     conn.current?.send({
       type: 'card_update',
       id: card.id,
       title: draft.title,
       content: draft.content,
-      version: card.version,
+      version,
       ...(draft.labels === undefined ? {} : { labels: draft.labels, due: draft.due ?? null }),
     });
     if (draft.column !== card.column) {
@@ -196,6 +227,7 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
   };
 
   const remove = () => {
+    if (!requireConnection()) return;
     if (dialog?.card) conn.current?.send({ type: 'card_delete', id: dialog.card.id });
     setDialog(null);
   };
@@ -214,6 +246,7 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
     dispatch({ kind: 'clear' });
     setBoardId('');
     setDialog(null);
+    setSynced(false);
     setSession((n) => n + 1);
   };
 

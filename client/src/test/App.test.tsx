@@ -221,6 +221,38 @@ describe('server mode', () => {
     expect(f.sent.length).toBe(before + 1);
     expect(screen.getByText('Connected')).toBeInTheDocument();
   });
+
+  it('holds a draft until a fresh board sync arrives after reconnect', async () => {
+    const f = fakeServices();
+    const { user } = await setup(f.services);
+    await user.click(screen.getByRole('button', { name: 'New card' }));
+    await user.type(screen.getByLabelText('Title'), 'Offline note');
+    const save = screen.getByRole('button', { name: 'Add card' });
+    const mutations = () => f.sent.filter((message) => message.type === 'card_create');
+
+    await user.click(save);
+    expect(mutations()).toHaveLength(0);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+
+    act(() => f.handlers().onMessage({
+      type: 'board_sync',
+      board: { id: 'b1', title: 'Board one', description: 'First', created_at: '', updated_at: '' },
+      cards: [], presences: [], activity: [], client_id: 'c1', user_name: 'Guest',
+    }));
+    act(() => f.handlers().onStatus('reconnecting', 1000));
+    act(() => f.handlers().onStatus('open'));
+    await user.click(save);
+    expect(mutations()).toHaveLength(0);
+
+    act(() => f.handlers().onMessage({
+      type: 'board_sync',
+      board: { id: 'b1', title: 'Board one', description: 'First', created_at: '', updated_at: '' },
+      cards: [], presences: [], activity: [], client_id: 'c2', user_name: 'Guest',
+    }));
+    await user.click(save);
+    expect(mutations()).toMatchObject([{ type: 'card_create', title: 'Offline note' }]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
 });
 
 describe('keyboard moves', () => {
@@ -232,5 +264,29 @@ describe('keyboard moves', () => {
 
     expect(column('Done').getByText('Write the changelog')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Move "Write the changelog"/ })).toHaveFocus();
+  });
+});
+
+describe('local workspace', () => {
+  it('does not wait for a board sync before saving a card', async () => {
+    const sent: ClientWsMessage[] = [];
+    const services: Services = {
+      isDemo: false,
+      defaultName: 'Guest',
+      loadBoards: async () => [
+        { id: 'b1', title: 'Board one', description: 'First', created_at: '', updated_at: '' },
+      ],
+      connect: (h) => {
+        queueMicrotask(() => h.onStatus('open'));
+        return { send: (m) => void sent.push(m), close: () => undefined };
+      },
+      workspace: {} as NonNullable<Services['workspace']>,
+    };
+    const { user } = await setup(services);
+    await user.click(screen.getByRole('button', { name: 'New card' }));
+    await user.type(screen.getByLabelText('Title'), 'Local note');
+    await user.click(screen.getByRole('button', { name: 'Add card' }));
+    expect(sent.filter((m) => m.type === 'card_create')).toMatchObject([{ title: 'Local note' }]);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
