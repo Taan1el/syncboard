@@ -22,6 +22,9 @@ interface BoardProps {
   onKeyMove: (id: string, key: MoveKey) => void;
 }
 
+/** What had focus inside the board, so focus can move to a neighbor if that item is removed. */
+type Held = { kind: 'card'; id: string; column: ColumnId; index: number } | { kind: 'column'; id: string; index: number };
+
 type Over = { kind: 'row'; id: string; after: boolean } | { kind: 'end'; column: ColumnId } | null;
 
 const MOVE_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
@@ -31,6 +34,44 @@ export function Board({ cards, columns = COLUMNS, onEditColumn, onAddColumn, use
   const [over, setOver] = useState<Over>(null);
   // A card that moves to another column is a new element, so focus is put back on its handle for the next key press.
   const refocus = useRef<string | null>(null);
+  const held = useRef<Held | null>(null);
+
+  // When the item that had focus is deleted, focus would fall to the page. Move it to the next card, the previous one, or the column heading.
+  useLayoutEffect(() => {
+    const last = held.current;
+    if (!last) return;
+    const gone = last.kind === 'card' ? !cards.some((c) => c.id === last.id) : !columns.some((c) => c.id === last.id);
+    if (!gone) return;
+    held.current = null;
+    if (document.activeElement && document.activeElement !== document.body) return;
+    let target: HTMLElement | null = null;
+    if (last.kind === 'card') {
+      const list = cardsInColumn(cards, last.column);
+      const next = list[Math.min(last.index, list.length - 1)];
+      target = next
+        ? document.querySelector<HTMLElement>(`[data-title="${CSS.escape(next.id)}"]`)
+        : document.getElementById(`col-${last.column}`);
+    } else {
+      const next = columns[Math.min(last.index, columns.length - 1)];
+      target = next ? document.getElementById(`col-${next.id}`) : null;
+    }
+    (target ?? document.querySelector<HTMLElement>('.column h3'))?.focus();
+  }, [cards, columns]);
+
+  const remember = (e: React.FocusEvent) => {
+    const target = e.target as HTMLElement;
+    const row = target.closest<HTMLElement>('[data-card]');
+    if (row) {
+      const card = cards.find((c) => c.id === row.dataset.card);
+      if (card) held.current = { kind: 'card', id: card.id, column: card.column, index: cardsInColumn(cards, card.column).findIndex((c) => c.id === card.id) };
+      return;
+    }
+    const head = target.closest<HTMLElement>('[data-column-tools]');
+    if (head) {
+      const index = columns.findIndex((c) => c.id === head.dataset.columnTools);
+      if (index >= 0) held.current = { kind: 'column', id: columns[index].id, index };
+    }
+  };
 
   useLayoutEffect(() => {
     const id = refocus.current;
@@ -58,13 +99,13 @@ export function Board({ cards, columns = COLUMNS, onEditColumn, onAddColumn, use
   };
 
   return (
-    <div className="columns">
+    <div className="columns" onFocus={remember}>
       {columns.map((col) => {
         const list = cardsInColumn(cards, col.id);
         return (
           <section key={col.id} className="column" aria-labelledby={`col-${col.id}`}>
             <header className="column-head">
-              <h3 id={`col-${col.id}`}>{col.title}</h3>
+              <h3 id={`col-${col.id}`} tabIndex={-1}>{col.title}</h3>
               <span className="mono muted" aria-label={formatCount(list.length, 'card')}>
                 {list.length}
               </span>
@@ -73,6 +114,7 @@ export function Board({ cards, columns = COLUMNS, onEditColumn, onAddColumn, use
                   type="button"
                   className="icon-btn"
                   aria-label={`Edit column ${col.title}`}
+                  data-column-tools={col.id}
                   onClick={() => onEditColumn(col)}
                 >
                   <Settings size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -103,6 +145,7 @@ export function Board({ cards, columns = COLUMNS, onEditColumn, onAddColumn, use
                 return (
                   <li
                     key={card.id}
+                    data-card={card.id}
                     className={cls}
                     draggable={!blocked}
                     onDragStart={(e) => {
@@ -143,7 +186,7 @@ export function Board({ cards, columns = COLUMNS, onEditColumn, onAddColumn, use
                       <GripVertical size={18} strokeWidth={1.75} aria-hidden="true" />
                     </button>
                     <div className="row-body">
-                      <button type="button" className="row-title" disabled={blocked} onClick={() => onEdit(card)}>
+                      <button type="button" className="row-title" data-title={card.id} disabled={blocked} onClick={() => onEdit(card)}>
                         {card.title}
                       </button>
                       {card.content && <p className="row-text">{card.content}</p>}

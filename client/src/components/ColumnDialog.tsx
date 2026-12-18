@@ -4,6 +4,8 @@ import { LIMITS } from '../../../shared/types';
 import type { BoardColumn } from '../../../shared/types';
 import { formatCount } from '../lib/format';
 import { Dialog } from './Dialog';
+import { FieldError, FormErrors } from './FormErrors';
+import type { FormProblem } from './FormErrors';
 
 interface ColumnDialogProps {
   /** The column being edited, or null when adding one. */
@@ -20,36 +22,38 @@ interface ColumnDialogProps {
 
 export function ColumnDialog({ column, index, total, cardCount, onSave, onMove, onDelete, onClose }: ColumnDialogProps) {
   const [title, setTitle] = useState(column?.title ?? '');
-  const [error, setError] = useState('');
+  const [problems, setProblems] = useState<FormProblem[]>([]);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
 
-  const run = async (action: () => Promise<void>, keepOpen = false) => {
+  const run = async (action: () => Promise<void>, keepOpen = false, field?: string) => {
     setBusy(true);
-    setError('');
+    setProblems([]);
     try {
       await action();
       if (keepOpen) setBusy(false);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'The column could not be changed.');
+      setProblems([{ field, message: reason instanceof Error ? reason.message : 'The column could not be changed. Try again.' }]);
       setBusy(false);
     }
   };
 
+  const nameProblem = problems.find((p) => p.field === 'column-title')?.message;
+
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
-      setError('Enter a column name.');
-      titleRef.current?.focus();
+      setProblems([{ field: 'column-title', message: `Column name is empty. Type a name for the column, up to ${LIMITS.columnTitleMax} characters.` }]);
       return;
     }
-    void run(() => onSave(title));
+    void run(() => onSave(title), false, 'column-title');
   };
 
   return (
     <Dialog title={column ? 'Edit column' : 'New column'} onClose={onClose} initialFocusRef={titleRef}>
       <form onSubmit={submit} noValidate>
+        <FormErrors problems={problems} />
         <div className="field">
           <label htmlFor="column-title">Column name</label>
           <input
@@ -57,14 +61,12 @@ export function ColumnDialog({ column, index, total, cardCount, onSave, onMove, 
             ref={titleRef}
             value={title}
             maxLength={LIMITS.columnTitleMax}
+            aria-invalid={nameProblem ? true : undefined}
+            aria-describedby={nameProblem ? 'column-title-error' : undefined}
             onChange={(e) => setTitle(e.target.value)}
           />
+          <FieldError id="column-title-error" message={nameProblem} />
         </div>
-        {error && (
-          <p role="alert" className="form-error">
-            {error}
-          </p>
-        )}
         <div className="dialog-actions">
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {column ? 'Save column' : 'Add column'}

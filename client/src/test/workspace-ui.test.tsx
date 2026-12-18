@@ -183,6 +183,36 @@ describe('your workspace', () => {
     expect(screen.getByRole('dialog', { name: 'New column' })).toBeInTheDocument();
   });
 
+  it('lists what is wrong with a column name, takes focus, and links to the field', async () => {
+    const { workspace } = tab();
+    const { user } = mount(workspace);
+    await createBoard(user);
+    await user.click(screen.getByRole('button', { name: 'Add column' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'New column' }));
+    await user.click(dialog.getByRole('button', { name: 'Add column' }));
+    const summary = dialog.getByRole('alert');
+    expect(summary).toHaveFocus();
+    const message = 'Column name is empty. Type a name for the column, up to 60 characters.';
+    expect(dialog.getByLabelText('Column name')).toHaveAccessibleDescription(`Error: ${message}`);
+    await user.click(within(summary).getByRole('link', { name: message }));
+    expect(dialog.getByLabelText('Column name')).toHaveFocus();
+  });
+
+  it('keeps the board dialog open with the typed description when the name is empty', async () => {
+    const { workspace } = tab();
+    const { user } = mount(workspace);
+    expect(await screen.findByRole('heading', { name: 'Your workspace has no boards yet' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'New board' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'New board' }));
+    await user.type(dialog.getByLabelText('Description'), 'Q1 goals');
+    await user.click(dialog.getByRole('button', { name: 'Create board' }));
+    const summary = dialog.getByRole('alert');
+    expect(summary).toHaveFocus();
+    expect(summary).toHaveTextContent('Board name is empty. Type a name for the board, up to 80 characters.');
+    expect(dialog.getByLabelText('Board name')).toHaveAttribute('aria-invalid', 'true');
+    expect(dialog.getByLabelText('Description')).toHaveValue('Q1 goals');
+  });
+
   it("moves a card with the arrow keys within a column and across the board's columns", async () => {
     const { workspace } = tab();
     const { user } = mount(workspace);
@@ -399,7 +429,49 @@ describe('import and export', () => {
   });
 });
 
+describe('keeping the data', () => {
+  const stub = (kept: boolean) => ({ persist: vi.fn().mockResolvedValue(kept), persisted: vi.fn().mockResolvedValue(false) });
+
+  it('says plainly that the browser agreed to keep the boards', async () => {
+    const workspace = openTab(freshFactory(), createBus().factory, { storage: stub(true) });
+    open.push(workspace);
+    const { user } = mount(workspace);
+    await createBoard(user);
+    expect(await screen.findByText('This browser agreed to keep your boards when it runs low on space.')).toBeInTheDocument();
+  });
+
+  it('says plainly that it did not, and points to the backup file', async () => {
+    const workspace = openTab(freshFactory(), createBus().factory, { storage: stub(false) });
+    open.push(workspace);
+    const { user } = mount(workspace);
+    await createBoard(user);
+    expect(await screen.findByText(/did not agree to keep your boards.*A backup file is the safe copy\./)).toBeInTheDocument();
+  });
+
+  it('says nothing about it before the first save', async () => {
+    const workspace = openTab(freshFactory(), createBus().factory, { storage: stub(true) });
+    open.push(workspace);
+    mount(workspace);
+    await screen.findByRole('heading', { name: 'Your workspace has no boards yet' });
+    expect(screen.queryByText(/keep your boards/)).not.toBeInTheDocument();
+  });
+});
+
 describe('data source', () => {
+  it('tells the user when the choice of data source cannot be saved', async () => {
+    const { workspace } = tab();
+    const user = userEvent.setup();
+    render(<LocalApp injected={workspace} sample={createDemoServices()} />);
+    await screen.findByText('Demo: everything runs in your browser with sample data.');
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    });
+    await user.selectOptions(screen.getByLabelText('Data source'), 'workspace');
+    expect(await screen.findByText(/could not save your choice of data source/)).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Your workspace has no boards yet' })).toBeInTheDocument();
+    vi.restoreAllMocks();
+  });
+
   it('opens the workspace from the sample data and remembers the choice', async () => {
     const { workspace } = tab();
     const user = userEvent.setup();

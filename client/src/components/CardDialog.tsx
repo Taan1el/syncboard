@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { FieldError, FormErrors } from './FormErrors';
+import type { FormProblem } from './FormErrors';
 import { LIMITS } from '../../../shared/types';
 import type { BoardColumn, CanvasCard, ColumnId } from '../../../shared/types';
 
@@ -40,8 +42,22 @@ export function CardDialog({ card, column, columns, rich = false, onSave, onDele
   const [labels, setLabels] = useState((card?.labels ?? []).join(', '));
   const [due, setDue] = useState(card?.due ?? '');
   const [confirming, setConfirming] = useState(false);
+  const [problems, setProblems] = useState<FormProblem[]>([]);
   const panel = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLInputElement>(null);
+  const askRef = useRef<HTMLButtonElement>(null);
+  const confirmRef = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+
+  // The button that was pressed is replaced by the next step, so focus follows to the new button.
+  useEffect(() => {
+    if (confirming) {
+      asked.current = true;
+      confirmRef.current?.focus();
+    } else if (asked.current) {
+      askRef.current?.focus();
+    }
+  }, [confirming]);
 
   useEffect(() => {
     const opener = document.activeElement as HTMLElement | null;
@@ -69,7 +85,11 @@ export function CardDialog({ card, column, columns, rich = false, onSave, onDele
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim()) return;
+    if (!title.trim()) {
+      setProblems([{ field: 'card-title', message: `Card title is empty. Type a title for the card, up to ${LIMITS.titleMax} characters.` }]);
+      return;
+    }
+    setProblems([]);
     const draft: CardDraft = { title: title.trim(), content: content.trim(), column: col };
     if (rich) {
       draft.labels = parseLabels(labels);
@@ -89,7 +109,8 @@ export function CardDialog({ card, column, columns, rich = false, onSave, onDele
         onKeyDown={keyDown}
       >
         <h2 id="dialog-title">{card ? 'Edit card' : 'New card'}</h2>
-        <form onSubmit={submit}>
+        <form onSubmit={submit} noValidate>
+          <FormErrors problems={problems} />
           <div className="field">
             <label htmlFor="card-title">Title</label>
             <input
@@ -97,9 +118,11 @@ export function CardDialog({ card, column, columns, rich = false, onSave, onDele
               ref={titleRef}
               value={title}
               maxLength={LIMITS.titleMax}
+              aria-invalid={problems.length ? true : undefined}
+              aria-describedby={problems.length ? 'card-title-error' : undefined}
               onChange={(e) => setTitle(e.target.value)}
-              required
             />
+            <FieldError id="card-title-error" message={problems[0]?.message} />
           </div>
           <div className="field">
             <label htmlFor="card-content">{rich ? 'Description' : 'Details'}</label>
@@ -149,13 +172,13 @@ export function CardDialog({ card, column, columns, rich = false, onSave, onDele
               Cancel
             </button>
             {card && !confirming && (
-              <button type="button" className="btn btn-text btn-danger" onClick={() => setConfirming(true)}>
+              <button type="button" className="btn btn-text btn-danger" ref={askRef} onClick={() => setConfirming(true)}>
                 Delete card
               </button>
             )}
             {card && confirming && (
               <>
-                <button type="button" className="btn btn-danger" onClick={onDelete}>
+                <button type="button" className="btn btn-danger" ref={confirmRef} onClick={onDelete}>
                   {rich ? 'Delete card for good' : 'Delete for everyone'}
                 </button>
                 <button type="button" className="btn btn-text" onClick={() => setConfirming(false)}>

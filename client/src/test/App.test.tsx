@@ -290,3 +290,117 @@ describe('local workspace', () => {
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 });
+
+describe('focus and notices', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('keeps focus on the next control after a card is deleted', async () => {
+    const { user } = await setup();
+    await user.click(screen.getByRole('button', { name: 'Write the changelog' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Delete card' }));
+    expect(dialog.getByRole('button', { name: 'Delete for everyone' })).toHaveFocus();
+    await user.click(dialog.getByRole('button', { name: 'Delete for everyone' }));
+    await flush();
+
+    expect(screen.queryByText('Write the changelog', { selector: 'button' })).not.toBeInTheDocument();
+    expect(document.body).not.toHaveFocus();
+    expect(screen.getByRole('region', { name: 'Backlog' })).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('puts focus back on the delete button when the deletion is called off', async () => {
+    const { user } = await setup();
+    await user.click(screen.getByRole('button', { name: 'Write the changelog' }));
+    const dialog = within(screen.getByRole('dialog'));
+    await user.click(dialog.getByRole('button', { name: 'Delete card' }));
+    await user.click(dialog.getByRole('button', { name: 'Keep card' }));
+    expect(dialog.getByRole('button', { name: 'Delete card' })).toHaveFocus();
+  });
+
+  it('moves focus to the column heading when its last card is deleted', async () => {
+    const { user } = await setup();
+    const review = within(screen.getByRole('region', { name: 'In review' }));
+    const titles = review.getAllByRole('button').filter((b) => b.className.includes('row-title'));
+    for (let i = titles.length; i > 0; i -= 1) {
+      await user.click(review.getAllByRole('button').filter((b) => b.className.includes('row-title'))[0]);
+      const dialog = within(screen.getByRole('dialog'));
+      await user.click(dialog.getByRole('button', { name: 'Delete card' }));
+      await user.click(dialog.getByRole('button', { name: 'Delete for everyone' }));
+      await flush();
+    }
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'In review' }));
+  });
+
+  it('scrolls a focused control clear of a toast that covers it', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const rect = (top: number, bottom: number) => ({ top, bottom, left: 0, right: 400, width: 400, height: bottom - top, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const covered = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('toast') ? rect(500, 560) : rect(520, 560);
+    });
+    const { user } = await setup();
+    screen.getByRole('button', { name: /^Move "Write the changelog"/ }).focus();
+    await user.keyboard('{ArrowDown}');
+    await flush();
+    expect(screen.getByText(/^Moved "Write the changelog"/)).toBeInTheDocument();
+    expect(scroll).toHaveBeenCalledWith({ block: 'nearest' });
+
+    scroll.mockClear();
+    covered.mockImplementation(function (this: HTMLElement) {
+      return this.classList.contains('toast') ? rect(500, 560) : rect(100, 140);
+    });
+    await user.keyboard('{ArrowDown}');
+    await flush();
+    expect(scroll).not.toHaveBeenCalled();
+  });
+
+  it('lists what is wrong with a card, takes focus, and keeps what was typed', async () => {
+    const { user } = await setup();
+    await user.click(screen.getByRole('button', { name: 'New card' }));
+    const dialog = within(screen.getByRole('dialog', { name: 'New card' }));
+    await user.type(dialog.getByLabelText('Details'), 'Keep this text');
+    await user.click(dialog.getByRole('button', { name: 'Add card' }));
+
+    const summary = dialog.getByRole('alert');
+    expect(summary).toHaveFocus();
+    expect(within(summary).getByRole('heading', { name: 'There is a problem' })).toBeInTheDocument();
+    const message = 'Card title is empty. Type a title for the card, up to 120 characters.';
+    const title = dialog.getByLabelText('Title');
+    expect(title).toHaveAttribute('aria-invalid', 'true');
+    expect(title).toHaveAccessibleDescription(`Error: ${message}`);
+    await user.click(within(summary).getByRole('link', { name: message }));
+    expect(title).toHaveFocus();
+    expect(dialog.getByLabelText('Details')).toHaveValue('Keep this text');
+
+    await user.type(title, 'Now it has one');
+    await user.click(dialog.getByRole('button', { name: 'Add card' }));
+    await flush();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('explains an empty name beside the field, and restores the old name when the field is left empty', async () => {
+    const { user } = await setup();
+    const input = screen.getByLabelText('Your name');
+    await user.clear(input);
+    await user.keyboard('{Enter}');
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(input).toHaveAccessibleDescription('Error: Name is empty. Type your name, up to 40 characters.');
+    expect(input).toHaveFocus();
+    await user.tab();
+    expect(input).toHaveValue('You');
+    expect(input).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('says so when the browser cannot save the name', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+    });
+    const { user } = await setup();
+    const input = screen.getByLabelText('Your name');
+    await user.clear(input);
+    await user.type(input, 'Toomas{Enter}');
+    await flush();
+    expect(screen.getByText(/Your name could not be saved in this browser/)).toBeInTheDocument();
+    expect(screen.getByText('Toomas (you)')).toBeInTheDocument();
+  });
+});

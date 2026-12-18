@@ -77,12 +77,23 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
   const live = useRef({ boardId, name, dialog });
   live.current = { boardId, name, dialog };
   const toastTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const toastBox = useRef<HTMLOutputElement>(null);
 
   const say = useCallback((text: string) => {
     setToast(text);
     clearTimeout(toastTimer.current);
     toastTimer.current = setTimeout(() => setToast(null), TOAST_MS);
   }, []);
+
+  // A toast that lands on the focused control would hide it: scroll the control back into view above the toast.
+  useEffect(() => {
+    const box = toastBox.current;
+    const active = document.activeElement;
+    if (!toast || !box || !(active instanceof HTMLElement) || active === document.body || active === box) return;
+    const a = active.getBoundingClientRect();
+    const t = box.getBoundingClientRect();
+    if (a.bottom > t.top && a.top < t.bottom && a.right > t.left && a.left < t.right) active.scrollIntoView({ block: 'nearest' });
+  }, [toast]);
 
   const join = useCallback(() => {
     const { boardId: id, name: who } = live.current;
@@ -236,7 +247,7 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
     try {
       window.localStorage.setItem(NAME_KEY, next);
     } catch {
-      // Private mode: the name just lasts for this tab.
+      say('Your name could not be saved in this browser, so it lasts for this tab only. Free some space in browser storage, then rename again.');
     }
     setName(next);
   };
@@ -415,7 +426,7 @@ export function App({ services = defaultServices, local, initialBoardId }: AppPr
           onClose={() => setColumnDialog(null)}
         />
       )}
-      <output className={toast ? 'toast toast-on' : 'toast'}>{toast}</output>
+      <output ref={toastBox} className={toast ? 'toast toast-on' : 'toast'}>{toast}</output>
     </>
   );
 }

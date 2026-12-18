@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { UserPresence } from '../../../shared/types';
 import type { ConnectionStatus } from '../services/types';
 import { formatCount, initials, pluralize } from '../lib/format';
+import { FieldError } from './FormErrors';
 
 interface PresenceStripProps {
   presences: UserPresence[];
@@ -23,11 +24,27 @@ function statusText(status: ConnectionStatus, retryInMs?: number, tabs?: boolean
 
 export function PresenceStrip({ presences, clientId, status, retryInMs, name, onRename, tabs = false }: PresenceStripProps) {
   const [draft, setDraft] = useState(name);
+  const [problem, setProblem] = useState('');
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     const next = draft.trim();
-    if (next && next !== name) onRename(next);
+    if (!next) {
+      setProblem('Name is empty. Type your name, up to 40 characters.');
+      return;
+    }
+    setProblem('');
+    if (next !== name) onRename(next);
+  };
+
+  // Leaving the field empty is not an error: the name that was in use comes back.
+  const leave = (e: React.FormEvent) => {
+    if (draft.trim()) {
+      submit(e);
+      return;
+    }
+    setDraft(name);
+    setProblem('');
   };
 
   return (
@@ -67,9 +84,12 @@ export function PresenceStrip({ presences, clientId, status, retryInMs, name, on
               id="your-name"
               value={draft}
               maxLength={40}
+              aria-invalid={problem ? true : undefined}
+              aria-describedby={problem ? 'your-name-error' : undefined}
               onChange={(e) => setDraft(e.target.value)}
-              onBlur={submit}
+              onBlur={leave}
             />
+            <FieldError id="your-name-error" message={problem || undefined} />
           </div>
         </form>
       </div>
