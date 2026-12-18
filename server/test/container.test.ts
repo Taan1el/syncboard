@@ -12,9 +12,9 @@ describe('container files', () => {
   it('builds in stages and runs the server directly as a non-root user', () => {
     expect(lines.filter((l) => /^FROM /.test(l))).toHaveLength(2);
     const runner = dockerfile.slice(dockerfile.lastIndexOf('FROM '));
-    expect(runner).toMatch(/^ENV NODE_ENV=production$/m);
-    expect(runner).toMatch(/^USER node$/m);
-    expect(runner).toMatch(/^CMD \["node", "[^"]+"\]$/m);
+    expect(runner).toMatch(/^ENV NODE_ENV=production\r?$/m);
+    expect(runner).toMatch(/^USER node\r?$/m);
+    expect(runner).toMatch(/^CMD \["node", "[^"]+"\]\r?$/m);
     expect(runner.indexOf('USER node')).toBeLessThan(runner.indexOf('CMD'));
   });
 
