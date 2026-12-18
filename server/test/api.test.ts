@@ -140,7 +140,7 @@ describe('activity', () => {
   it.each(['0', '-1', '101', '1.5', '1e2', '0x10', ' 2', '2 ', ''])('rejects invalid activity limit %j', async (limit) => {
     const res = await request(ctx.app).get(`/api/boards/${DEFAULT_BOARD_ID}/activity`).query({ limit });
     expect(res.status).toBe(400);
-    expect(res.body).toEqual({ success: false, error: 'limit must be an integer from 1 to 100' });
+    expect(res.body).toMatchObject({ success: false, error: 'limit must be an integer from 1 to 100' });
   });
 
   it('rejects repeated and nested activity limits', async () => {

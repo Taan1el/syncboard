@@ -74,6 +74,16 @@ afterEach(async () => {
 });
 
 describe('live WebSocket rooms', () => {
+  it('closes a connection that sends a frame over the size limit', async () => {
+    const a = await connect();
+    await a.join('Ada');
+    a.sendRaw(JSON.stringify({ type: 'card_create', title: 'big', content: 'x'.repeat(40 * 1024) }));
+    await a.closed;
+    const b = await connect();
+    expect((await b.join('Bo')).user_name).toBe('Bo');
+  });
+
+
   it('sends a board snapshot on join', async () => {
     const a = await connect();
     const sync = await a.join('Ada');

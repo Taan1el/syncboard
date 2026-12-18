@@ -1,6 +1,7 @@
 import { WebSocket, WebSocketServer } from 'ws';
 import crypto from 'node:crypto';
 import type { Delivery, Hub } from '../../../shared/hub.js';
+import type { Logger } from '../logger.js';
 
 /** Clients send a heartbeat every 15 s; silence for this long drops the connection. */
 export const STALE_AFTER_MS = 45_000;
@@ -16,7 +17,8 @@ export class WebSocketService {
 
   constructor(
     private wss: WebSocketServer,
-    private hub: Hub
+    private hub: Hub,
+    private logger: Logger
   ) {
     this.wss.on('connection', (ws) => this.onConnection(ws));
     this.reaper = setInterval(() => this.reapStale(), REAP_INTERVAL_MS);
@@ -40,7 +42,7 @@ export class WebSocketService {
       try {
         this.deliver(this.hub.receive(id, parsed));
       } catch (err) {
-        console.error('Failed to handle frame:', err);
+        this.logger.error({ err, event: 'frame_failed' }, 'failed to handle frame');
         ws.send(JSON.stringify({ type: 'error', message: 'Internal error' }));
       }
     });
